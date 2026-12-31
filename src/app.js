@@ -770,6 +770,9 @@ function closeDialog(dialog) {
   if (dialog.open) {
     dialog.close();
   }
+  // Event `close` native berjalan asinkron; sinkronkan kelas body langsung
+  // supaya scroll halaman tidak terkunci lebih lama dari seharusnya.
+  syncBodyModalState();
 }
 
 function clearFieldError(name) {
@@ -953,7 +956,12 @@ function handleFormSubmit(event) {
   commitItems(nextItems, {
     successMessage: isEdit ? 'Perubahan konten disimpan.' : 'Konten baru masuk ke studio.',
   });
-  focusContentControl('detail', candidate.id);
+
+  const focused = focusContentControl('detail', candidate.id);
+  if (!focused) {
+    // Konten bisa saja tidak lolos filter aktif setelah disimpan.
+    els.studioBoard.focus({ preventScroll: true });
+  }
 }
 
 function renderDetailSection(label, text, isEmpty) {
@@ -1199,7 +1207,14 @@ function advanceItem(itemId) {
   });
 
   if (saved) {
-    focusContentControl(nextStatus === 'published' ? 'detail' : 'advance', itemId);
+    const focused = focusContentControl(
+      nextStatus === 'published' ? 'detail' : 'advance',
+      itemId,
+    );
+    if (!focused) {
+      // Kartu keluar dari tampilan yang sedang difilter setelah pindah tahap.
+      els.studioBoard.focus({ preventScroll: true });
+    }
   }
 }
 

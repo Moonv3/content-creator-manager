@@ -2358,6 +2358,14 @@ dialog.modal[open] .modal-card {
   .issue-strip span:nth-child(2) {
     display: none;
   }
+
+  .modal-actions {
+    padding: 12px;
+  }
+
+  .modal-actions .btn {
+    flex-basis: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

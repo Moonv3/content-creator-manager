@@ -114,20 +114,35 @@
     </header>
 
     <main id="main-content" tabindex="-1">
-      <nav class="workspace-nav" aria-label="Ruang kerja">
-        <button type="button" class="workspace-tab" data-page="studio" aria-pressed="true">
-          <span class="workspace-tab-kicker">MEJA KERJA</span>
-          <span class="workspace-tab-label">Studio <span class="workspace-count" id="nav-studio-count">0</span></span>
-        </button>
-        <button type="button" class="workspace-tab" data-page="archive" aria-pressed="false">
-          <span class="workspace-tab-kicker">LEMARI EDISI</span>
-          <span class="workspace-tab-label">Arsip <span class="workspace-count" id="nav-archive-count">0</span></span>
-        </button>
-        <button type="button" class="workspace-tab" data-page="laporan" aria-pressed="false">
-          <span class="workspace-tab-kicker">RAPOR EDISI</span>
-          <span class="workspace-tab-label">Laporan <span class="workspace-count" id="nav-report-count" title="Konten dengan metrik tercatat">0</span></span>
-        </button>
-      </nav>
+      <div class="workspace-bar">
+        <nav class="workspace-nav" aria-label="Ruang kerja">
+          <button type="button" class="workspace-tab" data-page="studio" aria-pressed="true">
+            <span class="workspace-tab-kicker">MEJA KERJA</span>
+            <span class="workspace-tab-label">Studio <span class="workspace-count" id="nav-studio-count">0</span></span>
+          </button>
+          <button type="button" class="workspace-tab" data-page="archive" aria-pressed="false">
+            <span class="workspace-tab-kicker">LEMARI EDISI</span>
+            <span class="workspace-tab-label">Arsip <span class="workspace-count" id="nav-archive-count">0</span></span>
+          </button>
+          <button type="button" class="workspace-tab" data-page="laporan" aria-pressed="false">
+            <span class="workspace-tab-kicker">RAPOR EDISI</span>
+            <span class="workspace-tab-label">Laporan <span class="workspace-count" id="nav-report-count" title="Konten dengan metrik tercatat">0</span></span>
+          </button>
+        </nav>
+
+        <div class="fx-controls" role="group" aria-label="Zine Hidup — efek opsional">
+          <span class="fx-controls-title"><span aria-hidden="true">♪</span> ZINE HIDUP <span class="fx-controls-optional">opsional</span></span>
+          <div class="fx-toggle-row">
+            <button type="button" class="fx-toggle" id="toggle-sfx" data-fx-toggle="sfx" aria-pressed="false" aria-describedby="fx-mode-note">
+              <span aria-hidden="true">♪</span> SFX <span class="fx-toggle-state" aria-hidden="true">OFF</span>
+            </button>
+            <button type="button" class="fx-toggle" id="toggle-motion" data-fx-toggle="motion" aria-pressed="false" aria-describedby="fx-mode-note">
+              <span aria-hidden="true">✦</span> Animasi <span class="fx-toggle-state" aria-hidden="true">OFF</span>
+            </button>
+          </div>
+          <p class="fx-controls-note" id="fx-mode-note">Default mati. Suara &amp; animasi ekstra hanya aktif kalau kamu nyalakan.</p>
+        </div>
+      </div>
 
       <div id="studio-view" class="workspace-panel">
       <section class="section summary-section" aria-labelledby="summary-title">
@@ -385,7 +400,7 @@
       <div class="footer-colophon">
         <p class="footer-brand"><strong>STUDIO KONTEN</strong> <span>— Content Creator Manager</span></p>
         <p class="footer-note">Dibuat lokal di browser. Tidak ada server, tidak ada akun.</p>
-        <p class="footer-edition">EDISI LOKAL // VOL. 0.4 // ZINE STUDIO</p>
+        <p class="footer-edition">EDISI LOKAL // VOL. 0.5 // ZINE STUDIO</p>
       </div>
       <div class="footer-credit">
         <span class="footer-credit-label">Dirancang &amp; dibangun oleh</span>

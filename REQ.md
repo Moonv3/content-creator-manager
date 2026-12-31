@@ -20,6 +20,9 @@
 - **FR-17 (Laporan & Evaluasi, v0.4):** Tab ketiga **Laporan** menampilkan agregat seluruh konten Studio + Arsip berdasarkan snapshot terbaru tiap konten: total views, likes, komentar, tingkat interaksi, total pendapatan, jumlah konten terukur, catatan ringkas, tabel per platform (dengan baris total), dan tabel per konten yang judulnya membuka Detail.
 - **FR-18 (Ekspor/Impor JSON, v0.4):** Mengekspor seluruh data konten ke file `content-creator-manager-backup-YYYYMMDD.json` berformat `{ app, version, exportedAt, items }` tanpa preferensi tampilan, dan mengimpor cadangan lewat dialog konfirmasi. Payload rusak, aplikasi asing, versi tak didukung, atau item/snapshot tidak valid ditolak tanpa mengubah data; impor versi lama dimigrasikan ke format terbaru; preferensi tampilan tidak berubah.
 - **FR-19 (Migrasi Skema v3, v0.4):** Memigrasikan payload v1/v2 valid secara non-destruktif ke v3 (menambahkan `metricSnapshots: []`, `evaluation: ""`, `revenue: 0`, `revenueNote: ""`; `archivedAt: null` untuk v1) dan mempertahankan seluruh isi konten; payload v3 tidak valid tetap pulih ke 6 sampel v3.
+- **FR-20 (Zine Hidup — SFX Opt-in, v0.5):** Menyediakan toggle **SFX** di grup kontrol `ZINE HIDUP` dekat navigasi Studio/Arsip/Laporan yang **mati secara default**. Saat aktif, aksi penting dibunyikan lembut memakai Web Audio API tanpa aset audio eksternal (toggle, navigasi/view, dialog, simpan, lanjut tahap, checklist, snapshot, arsip/restore, hapus, ekspor/impor, error). `AudioContext` dibuat lazy saat suara pertama; bila Web Audio tidak tersedia/gagal, seluruh aksi tetap berjalan tanpa error.
+- **FR-21 (Zine Hidup — Micro-interaction Opt-in, v0.5):** Menyediakan toggle **Animasi** yang **mati secara default**. Saat aktif, panel masuk beranimasi, tombol view “pop”, centang checklist bergoyang, toast melenting, kartu terangkat saat hover, dan aksi sukses memicu percikan kertas dekoratif yang otomatis dibersihkan. `prefers-reduced-motion` selalu menang atas preferensi Animasi; SFX tidak terpengaruh preferensi gerakan.
+- **FR-22 (Preferensi Zine Hidup & Kompatibilitas, v0.5):** Menyimpan `{ view, sfx, motion }` di `content-creator-manager:prefs`; hanya boolean `true` yang mengaktifkan `sfx`/`motion`. Preferensi lama `{ view }` tetap terbaca, nilai rusak kembali ke default `{ view: 'focus', sfx: false, motion: false }`, dan menyimpan mode tampilan tidak menghapus `sfx`/`motion`. Ekspor/impor JSON tetap tidak menyertakan atau mengubah preferensi. Toggle bisa dioperasikan keyboard dengan `aria-pressed` dan teks status `OFF`/`ON`.
 
 ## 2. Kebutuhan Non-Fungsional (NFR)
 - **NFR-01 (Gaya Visual *Neo-Brutalism* + *Zine Studio*):** Konsisten memakai *border* tegas, *hard shadow*, aksen warna status kontras, dan kombinasi tipografi *bold sans-serif* + *monospace*.
@@ -27,7 +30,7 @@
 - **NFR-03 (Responsivitas):** Nyaman digunakan di layar laptop maupun HP.
 - **NFR-04 (Tanpa Backend):** Berjalan penuh di browser secara lokal.
 - **NFR-05 (Kredit Developer):** Setiap web app yang di-generate wajib menampilkan kredit **"Dirancang & dibangun oleh MUN STUDIO"** di footer, terbaca di desktop maupun mobile.
-- **NFR-06 (Aksesibilitas & Kenyamanan):** Target sentuh tombol ≥ 44px, kontras teks memadai, skip link, fokus dialog kembali ke pemicu, dukungan `prefers-reduced-motion`, dan dekorasi tidak menutupi konten atau menambah *overflow* horizontal.
+- **NFR-06 (Aksesibilitas & Kenyamanan):** Target sentuh tombol ≥ 44px, kontras teks memadai, skip link, fokus dialog kembali ke pemicu, dukungan `prefers-reduced-motion`, kontrol toggle dengan `aria-pressed` dan status teks, serta dekorasi (termasuk percikan & pinggir zine) tidak menutupi konten atau menambah *overflow* horizontal.
 
 ## 3. Struktur Folder Modular
 ```text
@@ -43,6 +46,7 @@
     ├── validator.js
     ├── content-engine.js
     ├── storage.js
+    ├── zine-fx.js
     └── app.js
 ```
 
@@ -78,3 +82,10 @@
 20. **Ekspor/impor:** Ekspor mengunduh file JSON bernama `content-creator-manager-backup-YYYYMMDD.json` dengan payload `{ app: "content-creator-manager", version: 3, exportedAt, items }` tanpa preferensi tampilan. Impor valid membuka dialog konfirmasi (Batal/Esc tidak mengubah data; konfirmasi mengganti semua data dan mempertahankan `prefs`); impor v1/v2 dimigrasikan dan memberi toast migrasi; impor array item langsung diterima; payload rusak/app asing/versi tak didukung/item invalid ditolak dengan toast error tanpa mengubah data.
 21. **Migrasi & pemulihan:** payload `localStorage` v1/v2 valid dimigrasikan non-destruktif ke v3 dengan toast `Data lokal diperbarui ke format v0.4. Semua konten tetap aman.`; payload v3 invalid/rusak pulih ke 6 sampel v3 dengan toast peringatan; `saveContent` menolak data invalid.
 22. **Kualitas v0.4:** tanpa *overflow* horizontal di 320–2560px untuk Laporan, tabel, tracker, dan mode lain; tabel/laporan menumpuk menjadi kartu label–nilai di ≤ 640px; target sentuh ≥ 44px; `prefers-reduced-motion` dihormati; nol `NaN`, nol karakter rusak, dan nol error console.
+
+## 9. Acceptance Criteria Tambahan (v0.5 — Fase 9)
+23. **Opt-in ketat & UI:** pada pemuatan bersih `sfx: false` dan `motion: false`; tidak ada `AudioContext` yang dibuat, tidak ada kelas `zine-alive` di `<html>`, dan tidak ada error console. Grup `ZINE HIDUP` (`role="group"`, label aksesibel) berada di `.workspace-bar` bersama navigasi, memuat dua tombol `type="button"` dengan `aria-pressed`, `aria-describedby`, teks `SFX`/`Animasi` + `OFF`/`ON`, target sentuh ≥ 44px, kontras AA, dan bisa dioperasikan dengan Space/Enter.
+24. **Persistensi & ketahanan preferensi:** toggle SFX/Animasi langsung menyimpan `{ view, sfx, motion }` dan bertahan setelah reload; preferensi lama `{ view }` tetap terbaca dengan `sfx`/`motion` mati; JSON rusak/tipe salah kembali ke default tanpa menyentuh data konten; mengganti mode tampilan tidak menghapus `sfx`/`motion`; `localStorage` diblokir tidak membuat error dan toggle tetap bekerja untuk sesi itu; ekspor/impor JSON tidak menyertakan atau mengubah preferensi.
+25. **SFX & fallback:** saat SFX aktif, urutan nada sesuai 12 resep (mis. `toggleOn`, `toggleOff`, `click`, `open`, `success`, `snapshot`, `archive`, `restore`, `delete`, `check`, `uncheck`, `error`); `AudioContext` tetap lazy sampai suara pertama; seluruh resep valid (frekuensi, durasi, gain); tanpa `AudioContext`/konstruksi gagal semua aksi tetap normal tanpa error.
+26. **Animasi & `prefers-reduced-motion`:** saat Animasi aktif, navigasi memicu pulse panel, aksi sukses memicu 8 percikan `.fx-sparkles` (`aria-hidden`, `pointer-events: none`, `position: fixed`) yang hilang otomatis ≤ 780 ms dan tidak menambah overflow; saat `prefers-reduced-motion: reduce`, tidak ada pulse/percikan dan animasi tambahan mati walau `motion: true`, dengan toast yang menjelaskan preferensi sistem; percikan tidak menutupi dialog/footer.
+27. **Regresi v0.5:** seluruh teks & alur v0.1–v0.4 (termasuk toast migrasi v0.4, checklist kosong `0/0 · 0%` tanpa `NaN`, penolakan `ready`/`published` tanpa `targetDate`, deteksi *clash*, pemulihan `localStorage` korup, kredit **MUN STUDIO** terlihat di mobile) tetap berfungsi; event `close` dialog yang terlambat tidak menghapus state pembukaan dialog baru; tanpa overflow horizontal di 320–2560px; nol error console.

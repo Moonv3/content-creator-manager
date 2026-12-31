@@ -37,12 +37,13 @@ import {
 import {
   VIEW_MODES,
   loadContent,
-  loadViewPreference,
+  loadPreferences,
+  savePreferences,
   saveContent,
-  saveViewPreference,
   buildExportPayload,
   parseImportPayload,
 } from './storage.js';
+import { createSfxEngine } from './zine-fx.js';
 
 const STATUS_LABELS = Object.freeze({
   idea: 'Idea',
@@ -88,6 +89,8 @@ const state = {
   archiveFilters: { ...DEFAULT_ARCHIVE_FILTERS },
   page: 'studio',
   view: 'focus',
+  sfx: false,
+  motion: false,
   expanded: new Set(),
   editingId: null,
   detailId: null,
@@ -125,6 +128,7 @@ const els = {
   viewSwitches: Array.from(document.querySelectorAll('[data-view-switch]')),
   btnAdd: byId('btn-add-content'),
   toastRegion: byId('toast-region'),
+  fxButtons: Array.from(document.querySelectorAll('[data-fx-toggle]')),
 
   archiveTotalCount: byId('archive-total-count'),
   archiveSessionCount: byId('archive-session-count'),
@@ -334,7 +338,202 @@ function getArchiveSession(isoTimestamp) {
   };
 }
 
+/* ------------------------------------------------------- zine hidup (v0.5) */
+
+const sfxEngine = createSfxEngine();
+const SPARKLE_COLORS = ['var(--yellow)', 'var(--sky)', 'var(--mint)', 'var(--coral)', 'var(--lavender)'];
+const SPARKLE_COUNT = 8;
+
+function prefersReducedMotion() {
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+/** Animasi tambahan hanya boleh saat pengguna menyalakannya & sistem mengizinkan. */
+function motionAllowed() {
+  return state.motion === true && !prefersReducedMotion();
+}
+
+function playSfx(name) {
+  if (!state.sfx) {
+    return false;
+  }
+  return sfxEngine.play(name);
+}
+
+function getElementCenter(target) {
+  if (!(target instanceof Element)) {
+    return null;
+  }
+  const rect = target.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return null;
+  }
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+/**
+ * Memutar animasi masuk pada elemen (panel/area) saat Animasi Zine Hidup
+ * aktif. Kelas dilepas otomatis setelah animasi selesai.
+ */
+function pulseFx(node, className = 'is-fx-enter') {
+  if (!motionAllowed() || !(node instanceof Element)) {
+    return false;
+  }
+
+  node.classList.remove(className);
+  // Paksa reflow supaya animasi CSS yang sama bisa diputar ulang.
+  void node.offsetWidth;
+  node.classList.add(className);
+
+  const onAnimationEnd = (event) => {
+    if (event.target !== node) {
+      return;
+    }
+    node.classList.remove(className);
+    node.removeEventListener('animationend', onAnimationEnd);
+  };
+  node.addEventListener('animationend', onAnimationEnd);
+  window.setTimeout(() => {
+    node.removeEventListener('animationend', onAnimationEnd);
+    node.classList.remove(className);
+  }, 700);
+  return true;
+}
+
+/**
+ * Percikan kertas kecil (dekoratif, aria-hidden) di sekitar titik asal aksi.
+ * `origin` boleh berupa elemen atau titik `{ x, y }`. Tidak melakukan apa pun
+ * bila Animasi mati / prefers-reduced-motion aktif.
+ */
+function spawnSparkles(origin = null) {
+  if (!motionAllowed()) {
+    return false;
+  }
+
+  const existing = document.querySelectorAll('.fx-sparkles');
+  if (existing.length >= 2) {
+    existing[0].remove();
+  }
+
+  const layer = document.createElement('div');
+  layer.className = 'fx-sparkles';
+  layer.setAttribute('aria-hidden', 'true');
+
+  const point = origin instanceof Element ? getElementCenter(origin) : origin;
+  let x = window.innerWidth / 2;
+  let y = Math.min(window.innerHeight * 0.32, 260);
+  if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
+    x = point.x;
+    y = point.y;
+  }
+  x = Math.max(26, Math.min(window.innerWidth - 26, x));
+  y = Math.max(26, Math.min(window.innerHeight - 26, y));
+
+  for (let index = 0; index < SPARKLE_COUNT; index += 1) {
+    const angle = (Math.PI * 2 * index) / SPARKLE_COUNT + (index % 2 === 0 ? 0.22 : -0.28);
+    const distance = 44 + (index % 3) * 18;
+    const shape = index % 3 === 0 ? 'bar' : index % 3 === 1 ? 'dot' : 'bit';
+    const piece = document.createElement('span');
+    piece.className = `fx-sparkle fx-sparkle-${shape}`;
+    piece.style.setProperty('--fx-x', `${Math.round(x)}px`);
+    piece.style.setProperty('--fx-y', `${Math.round(y)}px`);
+    piece.style.setProperty('--fx-dx', `${Math.round(Math.cos(angle) * distance)}px`);
+    piece.style.setProperty('--fx-dy', `${Math.round(Math.sin(angle) * distance - 16)}px`);
+    piece.style.setProperty('--fx-rot', `${((index * 53) % 240) - 120}deg`);
+    piece.style.setProperty('--fx-color', SPARKLE_COLORS[index % SPARKLE_COLORS.length]);
+    piece.style.setProperty('--fx-delay', `${(index % 3) * 16}ms`);
+    layer.append(piece);
+  }
+
+  // Dialog modal berada di top layer; tempelkan percikan ke dialog terbuka
+  // supaya tidak tertutup backdrop.
+  const openDialog = document.querySelector('dialog[open]');
+  (openDialog || document.body).append(layer);
+  window.setTimeout(() => layer.remove(), 780);
+  return true;
+}
+
+function getActiveWorkspacePanel() {
+  if (state.page === 'archive') {
+    return els.archiveView;
+  }
+  if (state.page === 'laporan') {
+    return els.reportView;
+  }
+  return els.studioView;
+}
+
+function syncFxControls() {
+  document.documentElement.classList.toggle('zine-alive', state.motion === true);
+  for (const button of els.fxButtons) {
+    const key = button.dataset.fxToggle;
+    const isOn = key === 'sfx' ? state.sfx === true : state.motion === true;
+    button.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+    const stateNode = button.querySelector('.fx-toggle-state');
+    if (stateNode) {
+      stateNode.textContent = isOn ? 'ON' : 'OFF';
+    }
+  }
+}
+
+function persistPreferences() {
+  return savePreferences({ view: state.view, sfx: state.sfx, motion: state.motion });
+}
+
+function toggleSfxPreference(origin = null) {
+  const next = !state.sfx;
+
+  if (!next) {
+    // Masih aktif saat dipanggil supaya terdengar konfirmasi "mati".
+    playSfx('toggleOff');
+  }
+
+  state.sfx = next;
+  persistPreferences();
+  syncFxControls();
+
+  if (next) {
+    playSfx('toggleOn');
+    spawnSparkles(origin);
+    showToast('SFX Zine Hidup diaktifkan. Suara kecil akan menemani aksi di studio.', 'success');
+  } else {
+    showToast('SFX Zine Hidup dimatikan.', 'info');
+  }
+}
+
+function toggleMotionPreference(origin = null) {
+  const next = !state.motion;
+  state.motion = next;
+  persistPreferences();
+
+  if (!next) {
+    document.querySelectorAll('.fx-sparkles').forEach((node) => node.remove());
+  }
+
+  syncFxControls();
+  playSfx('click');
+
+  if (next) {
+    spawnSparkles(origin);
+    showToast(
+      prefersReducedMotion()
+        ? 'Animasi Zine Hidup diaktifkan, tapi preferensi sistem "kurangi gerakan" tetap dihormati.'
+        : 'Animasi Zine Hidup diaktifkan. Kartu dan panel kini bergerak lebih hidup.',
+      'success',
+    );
+  } else {
+    showToast('Animasi Zine Hidup dimatikan.', 'info');
+  }
+}
+
 function showToast(message, type = 'info', duration = 4800) {
+  if (type === 'error') {
+    playSfx('error');
+  }
+
   const toast = el(
     'div',
     { class: `toast toast-${type}`, role: type === 'error' ? 'alert' : 'status' },
@@ -1987,11 +2186,13 @@ function setWorkspacePage(page) {
 
   state.page = nextPage;
   renderAll();
+  playSfx('open');
+  pulseFx(getActiveWorkspacePanel());
 }
 
 /* --------------------------------------------------------------- toasts */
 
-function commitItems(nextItems, { successMessage = null } = {}) {
+function commitItems(nextItems, { successMessage = null, sound = 'success' } = {}) {
   state.items = nextItems;
   const saved = saveContent(nextItems);
   renderAll();
@@ -2006,6 +2207,10 @@ function commitItems(nextItems, { successMessage = null } = {}) {
 
   if (successMessage) {
     showToast(successMessage, 'success');
+    playSfx(sound);
+    if (sound !== 'delete') {
+      spawnSparkles();
+    }
   }
 
   return true;
@@ -2024,6 +2229,7 @@ function showDialog(dialog, opener = null) {
     dialog.showModal();
   }
   syncBodyModalState();
+  playSfx('open');
 }
 
 function closeDialog(dialog) {
@@ -2227,12 +2433,14 @@ function handleFormSubmit(event) {
   const validation = validateContentItem(candidate);
   if (!validation.valid) {
     showFormErrors(validation.errors);
+    playSfx('error');
     return;
   }
 
   const statusCheck = validateStatusChange(candidate, candidate.status);
   if (!statusCheck.valid) {
     showFormErrors({ targetDate: statusCheck.error });
+    playSfx('error');
     return;
   }
 
@@ -2265,6 +2473,7 @@ function renderDetailSection(label, text, isEmpty) {
 function showTrackerError(errorNode, message, invalidFields = []) {
   errorNode.textContent = message;
   errorNode.hidden = false;
+  playSfx('error');
   for (const field of invalidFields) {
     if (field) {
       field.setAttribute('aria-invalid', 'true');
@@ -2923,6 +3132,7 @@ function handleConfirmDelete() {
     successMessage: wasArchived
       ? `“${shorten(item.title, 44)}” dihapus dari arsip.`
       : `“${shorten(item.title, 44)}” dihapus dari studio.`,
+    sound: 'delete',
   });
 
   if (wasArchived) {
@@ -2956,6 +3166,7 @@ function archiveItem(itemId) {
 
   return commitItems(nextItems, {
     successMessage: `“${shorten(item.title, 42)}” dipindahkan ke Arsip.`,
+    sound: 'archive',
   });
 }
 
@@ -2977,6 +3188,7 @@ function restoreItem(itemId) {
 
   return commitItems(nextItems, {
     successMessage: `“${shorten(item.title, 42)}” dikembalikan ke Studio.`,
+    sound: 'restore',
   });
 }
 
@@ -3002,6 +3214,7 @@ function addMetricSnapshot(itemId, snapshot) {
 
   return commitItems(nextItems, {
     successMessage: `Snapshot metrik ${formatShortDate(snapshot.date)} dicatat.`,
+    sound: 'snapshot',
   });
 }
 
@@ -3028,6 +3241,7 @@ function deleteMetricSnapshot(itemId, snapshotId) {
 
   return commitItems(nextItems, {
     successMessage: `Snapshot metrik ${formatShortDate(target.date)} dihapus.`,
+    sound: 'delete',
   });
 }
 
@@ -3115,6 +3329,7 @@ function exportJsonBackup() {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(`Cadangan JSON diunduh (${payload.items.length} konten).`, 'success');
+    playSfx('success');
   } catch {
     showToast('Gagal membuat cadangan JSON. Coba lagi.', 'error');
   }
@@ -3269,6 +3484,7 @@ function toggleChecklistStep(itemId, checklistId, isDone) {
   );
 
   commitItems(nextItems);
+  playSfx(isDone ? 'check' : 'uncheck');
   focusContentControl('check', itemId, checklistId);
 }
 
@@ -3288,6 +3504,7 @@ function removeChecklistStep(itemId, checklistId) {
   );
 
   commitItems(nextItems);
+  playSfx('click');
   focusContentControl('toggle-checklist', itemId);
 }
 
@@ -3324,6 +3541,7 @@ function addChecklistStep(itemId, form) {
   );
 
   commitItems(nextItems);
+  playSfx('click');
   focusChecklistInput(itemId);
 }
 
@@ -3395,6 +3613,7 @@ function handleContentClick(event) {
         state.expanded.add(itemId);
       }
       renderContent();
+      playSfx('click');
       focusContentControl('toggle-checklist', itemId);
       break;
     }
@@ -3567,12 +3786,25 @@ function bindEvents() {
       }
 
       state.view = nextView;
-      saveViewPreference(nextView);
+      persistPreferences();
       renderViewSwitch();
+      playSfx('click');
       if (state.page === 'archive') {
         renderArchive();
+        pulseFx(els.archiveView);
       } else {
         renderContent();
+        pulseFx(els.studioView);
+      }
+    });
+  }
+
+  for (const button of els.fxButtons) {
+    button.addEventListener('click', () => {
+      if (button.dataset.fxToggle === 'sfx') {
+        toggleSfxPreference(button);
+      } else if (button.dataset.fxToggle === 'motion') {
+        toggleMotionPreference(button);
       }
     });
   }
@@ -3628,13 +3860,21 @@ function bindEvents() {
     });
   }
 
+  // Event `close` native dikirim asinkron. Bila dialog yang sama sudah dibuka
+  // lagi sebelum event itu tiba, jangan hapus state milik pembukaan yang baru.
   els.importDialog.addEventListener('close', () => {
+    if (els.importDialog.open) {
+      return;
+    }
     state.pendingImport = null;
     syncBodyModalState();
     restoreDialogFocus(els.importDialog);
   });
 
   els.contentDialog.addEventListener('close', () => {
+    if (els.contentDialog.open) {
+      return;
+    }
     state.editingId = null;
     clearFormErrors();
     syncBodyModalState();
@@ -3642,12 +3882,18 @@ function bindEvents() {
   });
 
   els.detailDialog.addEventListener('close', () => {
+    if (els.detailDialog.open) {
+      return;
+    }
     state.detailId = null;
     syncBodyModalState();
     restoreDialogFocus(els.detailDialog);
   });
 
   els.confirmDialog.addEventListener('close', () => {
+    if (els.confirmDialog.open) {
+      return;
+    }
     state.deletingId = null;
     syncBodyModalState();
     restoreDialogFocus(els.confirmDialog);
@@ -3658,8 +3904,13 @@ function init() {
   populateSelects();
 
   // v0.4: Fokus jadi tampilan default; preferensi terakhir diingat lintas reload.
-  state.view = loadViewPreference();
+  // v0.5: SFX & Animasi Zine Hidup opt-in, default mati.
+  const preferences = loadPreferences();
+  state.view = preferences.view;
+  state.sfx = preferences.sfx;
+  state.motion = preferences.motion;
   state.page = 'studio';
+  syncFxControls();
 
   bindEvents();
 

@@ -401,42 +401,70 @@ function normalizeViewMode(value) {
   return VIEW_MODES.includes(value) ? value : 'focus';
 }
 
+export const DEFAULT_PREFERENCES = Object.freeze({
+  view: 'focus',
+  sfx: false,
+  motion: false,
+});
+
+function normalizePreferences(value) {
+  const source =
+    value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return {
+    view: normalizeViewMode(source.view),
+    // Opt-in ketat: hanya boolean `true` yang menyalakan SFX/animasi.
+    sfx: source.sfx === true,
+    motion: source.motion === true,
+  };
+}
+
 /**
- * Preferensi tampilan (view) disimpan terpisah dari data konten agar skema
- * konten tetap bersih. Nilai rusak/tidak dikenal kembali ke 'focus'.
+ * Preferensi tampilan + Zine Hidup (SFX & animasi opsional) disimpan terpisah
+ * dari data konten agar skema konten tetap bersih. Nilai rusak/tidak dikenal
+ * kembali ke default: Fokus, SFX mati, animasi mati.
  */
-export function loadViewPreference(storage = getDefaultStorage()) {
+export function loadPreferences(storage = getDefaultStorage()) {
   if (!isStorageUsable(storage)) {
-    return 'focus';
+    return { ...DEFAULT_PREFERENCES };
   }
 
   try {
     const raw = storage.getItem(PREFS_KEY);
     if (!raw) {
-      return 'focus';
+      return { ...DEFAULT_PREFERENCES };
     }
-    const parsed = JSON.parse(raw);
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? normalizeViewMode(parsed.view)
-      : 'focus';
+    return normalizePreferences(JSON.parse(raw));
   } catch {
-    return 'focus';
+    return { ...DEFAULT_PREFERENCES };
   }
 }
 
 /**
- * Menyimpan preferensi tampilan. Gagal menyimpan bukan error fatal; tampilan
- * tetap berganti untuk sesi ini.
+ * Menyimpan seluruh preferensi. Gagal menyimpan bukan error fatal; preferensi
+ * tetap berlaku untuk sesi ini.
  */
-export function saveViewPreference(view, storage = getDefaultStorage()) {
+export function savePreferences(preferences, storage = getDefaultStorage()) {
   if (!isStorageUsable(storage)) {
     return false;
   }
 
   try {
-    storage.setItem(PREFS_KEY, JSON.stringify({ view: normalizeViewMode(view) }));
+    storage.setItem(PREFS_KEY, JSON.stringify(normalizePreferences(preferences)));
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Kompatibilitas v0.4: membaca/menyimpan mode tampilan saja tanpa menghapus
+ * preferensi Zine Hidup yang mungkin sudah tersimpan.
+ */
+export function loadViewPreference(storage = getDefaultStorage()) {
+  return loadPreferences(storage).view;
+}
+
+export function saveViewPreference(view, storage = getDefaultStorage()) {
+  const current = loadPreferences(storage);
+  return savePreferences({ ...current, view }, storage);
 }

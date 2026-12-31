@@ -7,7 +7,7 @@
 - **FR-04 (Deteksi Jadwal Padat):** Menandai secara otomatis jika ada 2 atau lebih konten aktif yang menumpuk pada `targetDate` yang sama.
 - **FR-05 (Filter, Pencarian & Sortir):** Filter berdasarkan status, platform, format, dan pencarian teks (`title`/`hook`/`notes`).
 - **FR-06 (Ringkasan Studio):** Menampilkan ringkasan jumlah konten per status dan jumlah tanggal yang mengalami penumpukan jadwal.
-- **FR-07 (Persistensi Lokal):** Menyimpan seluruh data konten ke `localStorage` dengan versi skema.
+- **FR-07 (Persistensi Cloud, v1.0):** Sejak v1.0 seluruh data (konten, checklist, snapshot, preferensi, koneksi, log) disimpan di Supabase Postgres dengan RLS per pengguna; `localStorage` hanya menyimpan sesi login. Data lokal v0.1–v0.5 tetap dapat dibaca untuk impor satu kali tanpa dihapus/diubah. (Sebelum v1.0: persistensi di `localStorage` berversi.)
 - **FR-08 (Identitas Visual Zine):** Menampilkan pinggir zine dekoratif di layar sangat lebar, ikon *doodle* + stempel dinamis `AMAN`/`PADAT!` pada Ringkasan Studio, serta kolofon dengan kredit developer **Mun Studio** di footer.
 - **FR-09 (Tampilan Fokus & Papan Ringkas):** Default tampilan **Fokus** (satu kartu lebar per baris, lega, dua kolom di ≥ 900px) dan tombol **Papan** sebagai ikhtisar ringkas 5 kolom dengan scroll horizontal, maksimal 6 kartu per kolom + `+N lainnya`.
 - **FR-10 (Arsip Bulanan):** Memindahkan konten `published` ke Arsip (`archivedAt`), menampilkannya dalam sesi bulanan dengan pencarian/filter platform/format, detail, restore ke Studio (`published`), dan hapus dengan konfirmasi. Arsip tidak tampil di Studio, tidak dihitung di Ringkasan, dan tidak ikut *clash*.
@@ -22,13 +22,20 @@
 - **FR-19 (Migrasi Skema v3, v0.4):** Memigrasikan payload v1/v2 valid secara non-destruktif ke v3 (menambahkan `metricSnapshots: []`, `evaluation: ""`, `revenue: 0`, `revenueNote: ""`; `archivedAt: null` untuk v1) dan mempertahankan seluruh isi konten; payload v3 tidak valid tetap pulih ke 6 sampel v3.
 - **FR-20 (Zine Hidup — SFX Opt-in, v0.5):** Menyediakan toggle **SFX** di grup kontrol `ZINE HIDUP` dekat navigasi Studio/Arsip/Laporan yang **mati secara default**. Saat aktif, aksi penting dibunyikan lembut memakai Web Audio API tanpa aset audio eksternal (toggle, navigasi/view, dialog, simpan, lanjut tahap, checklist, snapshot, arsip/restore, hapus, ekspor/impor, error). `AudioContext` dibuat lazy saat suara pertama; bila Web Audio tidak tersedia/gagal, seluruh aksi tetap berjalan tanpa error.
 - **FR-21 (Zine Hidup — Micro-interaction Opt-in, v0.5):** Menyediakan toggle **Animasi** yang **mati secara default**. Saat aktif, panel masuk beranimasi, tombol view “pop”, centang checklist bergoyang, toast melenting, kartu terangkat saat hover, dan aksi sukses memicu percikan kertas dekoratif yang otomatis dibersihkan. `prefers-reduced-motion` selalu menang atas preferensi Animasi; SFX tidak terpengaruh preferensi gerakan.
-- **FR-22 (Preferensi Zine Hidup & Kompatibilitas, v0.5):** Menyimpan `{ view, sfx, motion }` di `content-creator-manager:prefs`; hanya boolean `true` yang mengaktifkan `sfx`/`motion`. Preferensi lama `{ view }` tetap terbaca, nilai rusak kembali ke default `{ view: 'focus', sfx: false, motion: false }`, dan menyimpan mode tampilan tidak menghapus `sfx`/`motion`. Ekspor/impor JSON tetap tidak menyertakan atau mengubah preferensi. Toggle bisa dioperasikan keyboard dengan `aria-pressed` dan teks status `OFF`/`ON`.
+- **FR-22 (Preferensi Zine Hidup & Kompatibilitas, v0.5):** Menyimpan `{ view, sfx, motion }` di `content-creator-manager:prefs`; hanya boolean `true` yang mengaktifkan `sfx`/`motion`. Preferensi lama `{ view }` tetap terbaca, nilai rusak kembali ke default `{ view: 'focus', sfx: false, motion: false }`, dan menyimpan mode tampilan tidak menghapus `sfx`/`motion`. Ekspor/impor JSON tetap tidak menyertakan atau mengubah preferensi. Toggle bisa dioperasikan keyboard dengan `aria-pressed` dan teks status `OFF`/`ON`. (Sejak v1.0 preferensi disimpan di cloud `user_preferences` dengan aturan validasi yang sama.)
+- **FR-23 (Autentikasi Magic Link, v1.0):** Gerbang login `#auth-gate` dengan login **magic link email saja** (Supabase Auth PKCE); akun baru dibuat otomatis dan **kosong tanpa 6 data contoh** (empty state). Mengirim tautan ke email dengan cooldown 30 detik, pesan error Indonesia yang ramah (rate limit, redirect, umum), menampilkan & membersihkan error tautan di URL, serta gate konfigurasi bila `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` belum diisi. Logout menghapus sesi, membersihkan DOM data, dan menampilkan info keluar.
+- **FR-24 (Skema Cloud v4 & Migrasi, v1.0):** Skema data v4 menambah `postUrl` pada konten serta `source` (`manual|import|auto`) dan `fetchedAt` pada snapshot. Tabel `user_preferences`, `contents`, `metric_snapshots`, `platform_connections`, `oauth_states`, `sync_logs` dengan RLS per `auth.uid()`; token OAuth hanya server-side (AES-256-GCM) dan tidak dapat diakses client. Data lokal skema 1–3 dibaca non-destruktif; snapshot dari data lama diberi `source: 'import'`, `fetchedAt: null`. Ekspor JSON berformat v4; impor menerima v1–v4.
+- **FR-25 (Koneksi Platform — YouTube, Instagram, TikTok, v1.0):** Panel **Koneksi & Sinkronisasi** di halaman Laporan menampilkan tiga kartu platform dengan status, akun, petunjuk URL postingan, waktu sinkron terakhir, pesan status, serta aksi Hubungkan / Sinkronkan / Putuskan (dua klik). OAuth dimulai lewat Edge Function `oauth-start` (state + PKCE, sekali pakai) dan diselesaikan `oauth-callback`; koneksi disimpan terenkripsi di server. Putuskan memanggil RPC `disconnect_platform` tanpa menghapus snapshot/log.
+- **FR-26 (Sinkronisasi Metrik Otomatis, v1.0):** Edge Function `sync-metrics` mengambil metrik (views, likes, komentar) untuk konten ber-`postUrl` yang cocok dengan postingan di YouTube/Instagram/TikTok, membuat/memperbarui snapshot `source: 'auto'` bertanggal hari ini (Asia/Jakarta), **tidak menimpa snapshot manual/import di tanggal sama**, mencatat status ke `platform_connections` dan `sync_logs`, serta mengembalikan ringkasan per platform. Dapat dipicu manual (Sinkronkan / Sinkronkan Semua) atau Cron harian **03:00 WIB** (`x-cron-secret`). Kegagalan satu platform tidak menghentikan platform lain; token kedaluwarsa di-refresh otomatis.
+- **FR-27 (Ketahanan Tulis & Muat Ulang Cloud, v1.0):** Perubahan UI bersifat optimistis dan ditulis lewat antrean serial; kegagalan jaringan memunculkan toast error, data tetap di memori, dan aksi berikutnya mengirim ulang item yang belum tersimpan. `Muat Ulang Data` memuat ulang konten, koneksi, log, preferensi, dan dialog Detail terbuka. Kegagalan saat start menampilkan pesan + tombol `Coba Muat Ulang`.
+- **FR-28 (Impor Data Lokal Lama, v1.0):** Bila data lokal v0.5 yang valid ditemukan dan akun cloud masih kosong, panel sinkronisasi menawarkan **Impor ke Cloud** (item + snapshot + preferensi); tawaran hilang setelah impor. Data lokal tidak pernah dihapus otomatis.
+- **FR-29 (Tanda Sumber Snapshot & URL Postingan, v1.0):** Form tambah/edit memiliki field `postUrl` (validasi `http(s)://`, maks. 500). Dialog Detail menampilkan tautan aman (`noopener noreferrer`), badge `Sync siap` bila URL cocok dengan provider, serta badge sumber snapshot `Manual`/`Impor`/`Otomatis` + `Terbaru`.
 
 ## 2. Kebutuhan Non-Fungsional (NFR)
 - **NFR-01 (Gaya Visual *Neo-Brutalism* + *Zine Studio*):** Konsisten memakai *border* tegas, *hard shadow*, aksen warna status kontras, dan kombinasi tipografi *bold sans-serif* + *monospace*.
-- **NFR-02 (Modularitas):** Logika validasi, perhitungan progres/clash/filter, penyimpanan lokal, dan manipulasi DOM dipisahkan ke file masing-masing.
-- **NFR-03 (Responsivitas):** Nyaman digunakan di layar laptop maupun HP.
-- **NFR-04 (Tanpa Backend):** Berjalan penuh di browser secara lokal.
+- **NFR-02 (Modularitas):** Logika validasi, perhitungan progres/clash/filter, penyimpanan (`storage.js`), akses cloud (`cloud-store.js`, `supabase-client.js`, `platform-links.js`), Edge Functions (`supabase/functions/`), dan manipulasi DOM (`app.js`) dipisahkan ke file masing-masing.
+- **NFR-03 (Responsivitas):** Nyaman digunakan di layar 320–2560px di laptop maupun HP.
+- **NFR-04 (Arsitektur Cloud, v1.0):** Frontend statis Vercel (Vite) + Supabase (Postgres, RLS, Auth magic link, Edge Functions Deno, Cron). Cloud-only: tidak ada mode lokal ganda; rahasia (service role, `TOKEN_ENCRYPTION_KEY`, `CRON_SECRET`, kredensial OAuth) hanya di Supabase Secrets, tidak pernah masuk bundle frontend.
 - **NFR-05 (Kredit Developer):** Setiap web app yang di-generate wajib menampilkan kredit **"Dirancang & dibangun oleh MUN STUDIO"** di footer, terbaca di desktop maupun mobile.
 - **NFR-06 (Aksesibilitas & Kenyamanan):** Target sentuh tombol ≥ 44px, kontras teks memadai, skip link, fokus dialog kembali ke pemicu, dukungan `prefers-reduced-motion`, kontrol toggle dengan `aria-pressed` dan status teks, serta dekorasi (termasuk percikan & pinggir zine) tidak menutupi konten atau menambah *overflow* horizontal.
 
@@ -42,12 +49,26 @@
 ├── README.md
 ├── index.html
 ├── styles.css
-└── src/
-    ├── validator.js
-    ├── content-engine.js
-    ├── storage.js
-    ├── zine-fx.js
-    └── app.js
+├── package.json          # Vite + @supabase/supabase-js (v1.0)
+├── vite.config.js
+├── .env.example          # VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
+├── src/
+│   ├── validator.js
+│   ├── content-engine.js
+│   ├── storage.js        # skema v4 + migrasi/impor (murni)
+│   ├── zine-fx.js
+│   ├── supabase-client.js
+│   ├── cloud-store.js
+│   ├── platform-links.js
+│   └── app.js
+└── supabase/
+    ├── config.toml
+    ├── migrations/20261231000000_v1_cloud_init.sql
+    └── functions/
+        ├── _shared/{http,supabase,crypto,providers}.ts
+        ├── oauth-start/index.ts
+        ├── oauth-callback/index.ts
+        └── sync-metrics/index.ts
 ```
 
 ## 4. Acceptance Criteria (MVP Selesai)
@@ -89,3 +110,14 @@
 25. **SFX & fallback:** saat SFX aktif, urutan nada sesuai 12 resep (mis. `toggleOn`, `toggleOff`, `click`, `open`, `success`, `snapshot`, `archive`, `restore`, `delete`, `check`, `uncheck`, `error`); `AudioContext` tetap lazy sampai suara pertama; seluruh resep valid (frekuensi, durasi, gain); tanpa `AudioContext`/konstruksi gagal semua aksi tetap normal tanpa error.
 26. **Animasi & `prefers-reduced-motion`:** saat Animasi aktif, navigasi memicu pulse panel, aksi sukses memicu 8 percikan `.fx-sparkles` (`aria-hidden`, `pointer-events: none`, `position: fixed`) yang hilang otomatis ≤ 780 ms dan tidak menambah overflow; saat `prefers-reduced-motion: reduce`, tidak ada pulse/percikan dan animasi tambahan mati walau `motion: true`, dengan toast yang menjelaskan preferensi sistem; percikan tidak menutupi dialog/footer.
 27. **Regresi v0.5:** seluruh teks & alur v0.1–v0.4 (termasuk toast migrasi v0.4, checklist kosong `0/0 · 0%` tanpa `NaN`, penolakan `ready`/`published` tanpa `targetDate`, deteksi *clash*, pemulihan `localStorage` korup, kredit **MUN STUDIO** terlihat di mobile) tetap berfungsi; event `close` dialog yang terlambat tidak menghapus state pembukaan dialog baru; tanpa overflow horizontal di 320–2560px; nol error console.
+
+## 10. Acceptance Criteria Tambahan (v1.0 — Fase 10–14)
+28. **Gate & konfigurasi:** tanpa env Supabase valid, `#auth-gate` tampil dengan `#auth-config-error`, form nonaktif, tanpa request jaringan, `.page-shell` tersembunyi, kredit MUN STUDIO terlihat, target sentuh ≥ 44px, nol error console. Dengan env valid, email tidak valid ditolak inline tanpa request; OTP sukses menampilkan pesan + cooldown 30 detik + parameter PKCE `code_challenge_method=s256`; error rate-limit 429 dipetakan ke pesan ramah; `#error=...` di URL ditampilkan lalu dibersihkan; `?code=` kedaluwarsa menampilkan pesan setelah 4 detik; logout menghapus sesi & DOM data.
+29. **Akun baru kosong:** setelah login pertama, tidak ada data contoh; Studio menampilkan empty state, 3 kartu sync "Belum terhubung", tombol `Sinkronkan Semua` nonaktif, riwayat kosong, preferensi default tidak ditulis sebelum diubah.
+30. **CRUD & tracker di cloud:** tambah konten + `postUrl` valid tersimpan ke `contents`; `postUrl` tidak valid ditolak inline dengan fokus ke field; checklist `0/0 · 0%` tanpa `NaN`; snapshot manual tersimpan `source:'manual'`, `fetched_at:null`; edit mempertahankan snapshot & `postUrl`; arsip/restore dan hapus (beserta snapshot via cascade) tercermin di cloud; status `ready`/`published` tanpa `targetDate` tetap ditolak.
+31. **Koneksi & sinkronisasi:** platform belum dikonfigurasi → `oauth-start` 503 ditampilkan sebagai toast error dan tombol pulih; connect sukses mengarahkan ke URL provider, callback mengembalikan `?connected=<platform>` dengan toast dan kartu berstatus `Terhubung`; `Sinkronkan` membuat snapshot `source:'auto'` + `fetched_at` + baris log + kartu `Sinkron berhasil` + log/Laporan terbarui; detail menampilkan badge sumber yang benar; putuskan koneksi butuh dua klik dan memanggil RPC; koneksi error dari server tampil `Perlu dihubungkan ulang`.
+32. **Snapshot manual dipertahankan:** sinkronisasi otomatis pada tanggal yang sama tidak menimpa snapshot `manual`/`import`; snapshot `auto` di tanggal sama diperbarui; bila server tidak tersedia, frontend menampilkan error yang jelas.
+33. **Ketahanan tulis & muat ulang:** POST `contents` gagal (mis. 503) → UI tetap optimistis, toast "gagal disimpan ke cloud", data belum ada di server; aksi berikutnya mengirim ulang item tertunda sehingga keduanya tersimpan. `Muat Ulang Data` memperbarui koneksi/log/status dari server.
+34. **Migrasi data lokal & cadangan:** data lokal v0.5 (skema 3) valid → banner "Data lokal lama ditemukan: N konten" → `Impor ke Cloud` menulis konten + snapshot `source:'import'` + preferensi ke cloud, tampilan mengikuti preferensi, banner hilang; data lokal tidak dihapus. Impor cadangan JSON v3 ke cloud → dialog ringkasan "versi lama", konfirmasi mengganti seluruh konten cloud, snapshot `source:'import'`, `fetched_at:null`, toast migrasi. Ekspor JSON → `app`, `version: 4`, `items` dengan `postUrl`/`source`, tanpa preferensi.
+35. **Responsif & kualitas v1.0:** panel sinkronisasi 3 kolom > 980px dan 1 kolom ≤ 980px, riwayat log 4 kolom → 2 kolom ≤ 720px; tanpa overflow horizontal 320–2560px; semua tombol aksi & logout ≥ 44px; footer `VOL. 1.0` + **MUN STUDIO** terlihat dan tombol melayang tidak menutupinya; nol error console tak terduga. Tes objek murni (validator `postUrl`, snapshot `source`/`fetchedAt`, storage v4, migrasi/impor v1–v4, `platform-links`, `cloud-store`) lulus; e2e browser dengan backend tiruan lulus; build Vite sukses.
+36. **Rilis `v1.0.0` (Fase 14):** migrasi SQL diterapkan di Supabase, ketiga Edge Function ter-deploy, secrets & Cron 03:00 WIB terpasang, frontend Vercel memakai env Supabase, alur nyata magic link + OAuth + sinkronisasi terverifikasi, lalu commit, tag annotated `v1.0.0`, push, dan GitHub Release.

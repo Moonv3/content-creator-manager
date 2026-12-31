@@ -1,0 +1,259 @@
+import { validateContentItem } from './validator.js';
+
+export const STORAGE_KEY = 'content-creator-manager:state';
+export const SCHEMA_VERSION = 1;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function addDays(date, days) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+function formatLocalDate(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function getSafeBaseDate(now) {
+  return now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+}
+
+/**
+ * Data contoh awal (6 konten) dengan tanggal relatif terhadap `now`.
+ * Dua konten aktif sengaja dijadwalkan di hari yang sama agar badge PADAT!
+ * langsung terlihat saat pertama kali membuka aplikasi.
+ */
+export function createSampleItems(now = new Date()) {
+  const base = getSafeBaseDate(now);
+  const target = (dayOffset) => formatLocalDate(addDays(base, dayOffset));
+  const createdAt = (hoursAgo) =>
+    new Date(base.getTime() - hoursAgo * HOUR_MS).toISOString();
+
+  return [
+    {
+      id: 'sample-hook-scroll',
+      title: '5 Hook Video yang Bikin Orang Berhenti Scroll',
+      platform: 'TikTok',
+      format: 'Video Pendek',
+      status: 'ready',
+      targetDate: target(1),
+      hook: 'Kalau 3 detik pertama videomu belum bikin penasaran, scroll berikutnya sudah menang.',
+      audience: 'Kreator pemula & social media admin',
+      checklist: [
+        { id: 'sample-hook-scroll-c1', label: 'Riset hook & referensi', isDone: true },
+        { id: 'sample-hook-scroll-c2', label: 'Tulis skrip 45 detik', isDone: true },
+        { id: 'sample-hook-scroll-c3', label: 'Rekam layar & b-roll', isDone: true },
+        { id: 'sample-hook-scroll-c4', label: 'Edit + pasang caption', isDone: false },
+      ],
+      notes: 'Potong bagian pembuka jadi 3 detik. Uji A/B dua versi hook di TikTok.',
+      createdAt: createdAt(1),
+    },
+    {
+      id: 'sample-bts-studio',
+      title: 'Behind The Scene: Setup Studio Rp5 Juta',
+      platform: 'YouTube',
+      format: 'Long-form',
+      status: 'production',
+      targetDate: target(1),
+      hook: 'Studio Rp5 juta, tetap bisa kelihatan mahal kalau tiga lampu ini ditata benar.',
+      audience: 'YouTuber pemula yang bikin konten dari kamar',
+      checklist: [
+        { id: 'sample-bts-studio-c1', label: 'Susun shot list', isDone: true },
+        { id: 'sample-bts-studio-c2', label: 'Siapkan set studio', isDone: true },
+        { id: 'sample-bts-studio-c3', label: 'Rekam BTS', isDone: false },
+        { id: 'sample-bts-studio-c4', label: 'Edit rough cut', isDone: false },
+        { id: 'sample-bts-studio-c5', label: 'Desain thumbnail', isDone: false },
+      ],
+      notes: 'Rekam BTS dengan kamera HP. Jangan lupa lampu utama digeser 45 derajat.',
+      createdAt: createdAt(2),
+    },
+    {
+      id: 'sample-edit-tools',
+      title: '3 Tools Edit Video yang Wajib Dicoba',
+      platform: 'Instagram',
+      format: 'Carousel',
+      status: 'scripting',
+      targetDate: target(3),
+      hook: 'Tiga tools ini yang paling sering dipakai editor untuk memangkas waktu kerja.',
+      audience: 'Editor video & kreator konten',
+      checklist: [
+        { id: 'sample-edit-tools-c1', label: 'Kurasi 3 tools', isDone: true },
+        { id: 'sample-edit-tools-c2', label: 'Tulis copy tiap slide', isDone: false },
+        { id: 'sample-edit-tools-c3', label: 'Desain slide carousel', isDone: false },
+      ],
+      notes: 'Bandingkan potong klip, subtitle, dan color grading. Simpan screenshot UI untuk slide.',
+      createdAt: createdAt(3),
+    },
+    {
+      id: 'sample-riset-tren',
+      title: 'Riset Tren Konten Edukasi Bulan Ini',
+      platform: 'Blog',
+      format: 'Artikel',
+      status: 'idea',
+      targetDate: '',
+      hook: 'Lima tren konten edukasi yang bakal ramai diperbincangkan bulan ini.',
+      audience: 'Content strategist & pendidik',
+      checklist: [],
+      notes: 'Cari 5 data pendukung dan satu contoh konten viral per tren. Jadwalkan riset sebelum menulis.',
+      createdAt: createdAt(4),
+    },
+    {
+      id: 'sample-podcast-audiens',
+      title: 'Podcast: Membangun Audiens dari Nol',
+      platform: 'Podcast',
+      format: 'Live',
+      status: 'published',
+      targetDate: target(-2),
+      hook: 'Audiens tidak tumbuh dari viral sekali, tapi dari alasan untuk datang lagi.',
+      audience: 'Calon podcaster & kreator jangka panjang',
+      checklist: [
+        { id: 'sample-podcast-audiens-c1', label: 'Susun daftar pertanyaan', isDone: true },
+        { id: 'sample-podcast-audiens-c2', label: 'Rekam episode', isDone: true },
+        { id: 'sample-podcast-audiens-c3', label: 'Edit audio', isDone: true },
+        { id: 'sample-podcast-audiens-c4', label: 'Publikasi & promosi', isDone: true },
+      ],
+      notes: 'Tayang di Spotify dan YouTube. Potong 3 klip pendek untuk TikTok.',
+      createdAt: createdAt(5),
+    },
+    {
+      id: 'sample-mitos-produktif',
+      title: 'Mitos Produktivitas Kreator',
+      platform: 'TikTok',
+      format: 'Thread',
+      status: 'idea',
+      targetDate: '',
+      hook: 'Produktivitas kreator bukan soal bangun jam 5, tapi soal mengurangi keputusan kecil.',
+      audience: 'Freelancer kreatif & mahasiswa',
+      checklist: [
+        { id: 'sample-mitos-produktif-c1', label: 'Rancang alur thread', isDone: false },
+        { id: 'sample-mitos-produktif-c2', label: 'Cari referensi pendukung', isDone: false },
+      ],
+      notes: 'Rancang thread 7 poin. Tambahkan satu pertanyaan interaktif di akhir.',
+      createdAt: createdAt(6),
+    },
+  ];
+}
+
+function getDefaultStorage() {
+  try {
+    return typeof globalThis.localStorage === 'object'
+      ? globalThis.localStorage
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function isStorageUsable(storage) {
+  return (
+    storage !== null &&
+    typeof storage === 'object' &&
+    typeof storage.getItem === 'function' &&
+    typeof storage.setItem === 'function'
+  );
+}
+
+function isValidItemList(items) {
+  if (!Array.isArray(items)) {
+    return false;
+  }
+
+  const seenIds = new Set();
+
+  for (const item of items) {
+    if (
+      item === null ||
+      typeof item !== 'object' ||
+      typeof item.id !== 'string' ||
+      item.id.trim() === '' ||
+      seenIds.has(item.id)
+    ) {
+      return false;
+    }
+
+    if (!validateContentItem(item).valid) {
+      return false;
+    }
+
+    seenIds.add(item.id);
+  }
+
+  return true;
+}
+
+function isValidPayload(payload) {
+  return (
+    payload !== null &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    payload.version === SCHEMA_VERSION &&
+    isValidItemList(payload.items)
+  );
+}
+
+/**
+ * Menyimpan seluruh konten ke storage sebagai payload berversi.
+ * Menolak menulis data yang tidak valid agar storage tidak ikut rusak.
+ *
+ * @returns {boolean} true bila berhasil ditulis.
+ */
+export function saveContent(items, storage = getDefaultStorage()) {
+  if (!isStorageUsable(storage) || !isValidItemList(items)) {
+    return false;
+  }
+
+  try {
+    const payload = JSON.stringify({ version: SCHEMA_VERSION, items });
+    storage.setItem(STORAGE_KEY, payload);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Memuat konten dari storage dengan fallback aman.
+ *
+ * source:
+ * - 'storage'   : data tersimpan valid dan dipakai apa adanya (termasuk array kosong)
+ * - 'seed'      : storage kosong / tidak tersedia -> data contoh awal
+ * - 'recovered' : data rusak / versi tidak cocok -> data contoh awal + perbaiki storage
+ *
+ * saved: apakah state saat ini berhasil tertulis di storage.
+ *
+ * @returns {{ items: object[], source: 'storage' | 'seed' | 'recovered', saved: boolean }}
+ */
+export function loadContent(storage = getDefaultStorage(), now = new Date()) {
+  if (!isStorageUsable(storage)) {
+    return { items: createSampleItems(now), source: 'seed', saved: false };
+  }
+
+  let raw;
+  try {
+    raw = storage.getItem(STORAGE_KEY);
+  } catch {
+    return { items: createSampleItems(now), source: 'seed', saved: false };
+  }
+
+  if (raw === null) {
+    const items = createSampleItems(now);
+    return { items, source: 'seed', saved: saveContent(items, storage) };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = null;
+  }
+
+  if (!isValidPayload(parsed)) {
+    const items = createSampleItems(now);
+    return { items, source: 'recovered', saved: saveContent(items, storage) };
+  }
+
+  return { items: parsed.items, source: 'storage', saved: true };
+}

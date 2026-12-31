@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Content Creator Manager bergaya Neo-Brutalism + Zine Studio. Kelola ide, produksi, checklist, dan jadwal tayang konten langsung di browser.">
+  <meta name="description" content="Content Creator Manager bergaya Neo-Brutalism + Zine Studio. Kelola ide, produksi, checklist, jadwal tayang, dan metrik YouTube, Instagram, TikTok otomatis di cloud.">
   <meta name="theme-color" content="#FAF7F0">
   <title>Studio Konten — Content Creator Manager</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23FFE156'/%3E%3Cpath d='M32 8l7 17 18 2-14 12 4 18-15-9-15 9 4-18L7 27l18-2z' fill='%23141414'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body id="top">
+<body id="top" class="auth-locked">
   <a class="skip-link" href="#main-content">Lewati ke konten utama</a>
 
   <!-- Pinggir zine: dekorasi murni visual, hanya tampil di layar sangat lebar. -->
@@ -21,7 +22,7 @@
       </div>
 
       <div class="zine-piece zine-note zine-note-yellow">
-        <p>Skrip dulu,<br>scroll kemudian.</p>
+        <p>Skrip dulu,<br>sync kemudian.</p>
       </div>
 
       <div class="zine-piece zine-arrow">
@@ -40,18 +41,18 @@
 
       <div class="zine-piece zine-barcode">
         <span class="zine-barcode-bars"></span>
-        <span class="zine-barcode-text">NO BACKEND<br>NO DRAMA</span>
+        <span class="zine-barcode-text">CLOUD SYNC<br>NO DRAMA</span>
       </div>
     </div>
 
     <div class="zine-rail zine-rail-right">
-      <div class="zine-piece zine-ribbon">STUDIO KONTEN ★ EDISI LOKAL</div>
+      <div class="zine-piece zine-ribbon">STUDIO KONTEN ★ EDISI CLOUD</div>
 
       <div class="zine-piece zine-burst">
         <svg viewBox="0 0 120 120" focusable="false">
           <polygon points="60,4 70.9,19.4 88,11.5 89.7,30.3 108.5,32 100.6,49.1 116,60 100.6,70.9 108.5,88 89.7,89.7 88,108.5 70.9,100.6 60,116 49.1,100.6 32,108.5 30.3,89.7 11.5,88 19.4,70.9 4,60 19.4,49.1 11.5,32 30.3,30.3 32,11.5 49.1,19.4" fill="#80ED99" stroke="#141414" stroke-width="3.5" stroke-linejoin="miter" />
         </svg>
-        <span class="zine-burst-text">100%<br>LOKAL!</span>
+        <span class="zine-burst-text">100%<br>SYNC!</span>
       </div>
 
       <div class="zine-piece zine-note zine-note-sky">
@@ -77,12 +78,39 @@
     </div>
   </div>
 
+  <section id="auth-gate" class="auth-gate" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <span class="tape tape-top" aria-hidden="true"></span>
+      <p class="auth-kicker">STUDIO KONTEN // VERSI CLOUD 1.0</p>
+      <h1 class="auth-title" id="auth-title">Masuk ke <span>Studio</span></h1>
+      <p class="auth-copy">Masuk lewat tautan ajaib ke email kamu. Semua konten, checklist, dan metrik tersimpan aman di cloud dan tersinkron di semua perangkat.</p>
+      <form id="auth-form" class="auth-form" novalidate>
+        <label for="auth-email">Email</label>
+        <input id="auth-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="nama@email.com" required>
+        <button type="submit" class="btn btn-ink auth-submit" id="auth-submit">Kirim Tautan Masuk</button>
+      </form>
+      <p id="auth-status" class="auth-status" role="status" aria-live="polite" hidden></p>
+      <p id="auth-config-error" class="auth-config-error" role="alert" hidden></p>
+      <div class="auth-foot">
+        <span>Dirancang &amp; dibangun oleh</span>
+        <a class="footer-credit-badge auth-credit" href="https://github.com/Moonv3" target="_blank" rel="noopener noreferrer">
+          <span aria-hidden="true">★</span>
+          <span>MUN STUDIO</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
   <div class="page-shell">
     <header class="masthead">
       <div class="issue-strip">
-        <span>EDISI LOKAL // CONTENT CREATOR MANAGER</span>
+        <span>EDISI CLOUD // CONTENT CREATOR MANAGER</span>
         <span id="issue-date">ZINE STUDIO</span>
-        <span>NO BACKEND, NO DRAMA</span>
+        <span>SUPABASE + VERCEL</span>
+        <span class="issue-account">
+          <span id="auth-user-email" class="issue-account-email"></span>
+          <button type="button" id="btn-logout" class="issue-logout">Keluar</button>
+        </span>
       </div>
 
       <div class="hero">
@@ -92,11 +120,11 @@
             <span class="hero-title-top">STUDIO</span>
             <span class="hero-title-bottom"><span class="highlight">KONTEN</span></span>
           </h1>
-          <p class="hero-desc">Satu meja kerja buat ide mentah, skrip, produksi, sampai hari tayang. Arsipkan yang sudah selesai biar meja tetap lega — semua rapi di browser kamu sendiri.</p>
+          <p class="hero-desc">Satu meja kerja buat ide mentah, skrip, produksi, sampai hari tayang. Arsipkan yang sudah selesai biar meja tetap lega — semua rapi dan tersinkron di akunmu.</p>
           <ul class="hero-meta" aria-label="Keunggulan aplikasi">
-            <li>100% LOKAL</li>
+            <li>CLOUD SYNC</li>
             <li>CHECKLIST PRODUKSI</li>
-            <li>DETEKTOR JADWAL PADAT</li>
+            <li>METRIK OTOMATIS</li>
           </ul>
         </div>
 
@@ -108,7 +136,7 @@
           <button id="btn-add-content" class="btn btn-ink btn-hero" type="button">
             <span class="btn-plus" aria-hidden="true">+</span> Tambah Konten Baru
           </button>
-          <p class="hero-card-foot"><span aria-hidden="true">★</span> Data tersimpan di browser kamu</p>
+          <p class="hero-card-foot"><span aria-hidden="true">★</span> Tersimpan aman di cloud</p>
         </aside>
       </div>
     </header>
@@ -374,9 +402,9 @@
           </div>
 
           <div class="toolbar-card report-toolbar">
-            <span class="panel-tag" aria-hidden="true">CADANGAN LOKAL</span>
+            <span class="panel-tag" aria-hidden="true">CADANGAN CLOUD</span>
             <div class="report-toolbar-inner">
-              <p class="report-toolbar-copy">Bawa data konten, metrik, dan evaluasi pindah browser lewat cadangan JSON. Preferensi tampilan tidak ikut diekspor.</p>
+              <p class="report-toolbar-copy">Bawa data konten, metrik, dan evaluasi ke perangkat lain lewat cadangan JSON. Preferensi dan koneksi platform tidak ikut diekspor.</p>
               <div class="report-toolbar-actions">
                 <button type="button" class="btn btn-ink" id="btn-export-json"><span aria-hidden="true">↓</span> Ekspor JSON</button>
                 <button type="button" class="btn" id="btn-import-json"><span aria-hidden="true">↑</span> Impor JSON</button>
@@ -384,6 +412,8 @@
               </div>
             </div>
           </div>
+
+          <div id="sync-panel" class="sync-panel"></div>
 
           <div id="report-content" class="report-content"></div>
         </section>
@@ -399,8 +429,8 @@
     <footer class="site-footer">
       <div class="footer-colophon">
         <p class="footer-brand"><strong>STUDIO KONTEN</strong> <span>— Content Creator Manager</span></p>
-        <p class="footer-note">Dibuat lokal di browser. Tidak ada server, tidak ada akun.</p>
-        <p class="footer-edition">EDISI LOKAL // VOL. 0.5 // ZINE STUDIO</p>
+        <p class="footer-note">Tersimpan di cloud, tersinkron antar perangkat. Butuh akun.</p>
+        <p class="footer-edition">EDISI CLOUD // VOL. 1.0 // ZINE STUDIO</p>
       </div>
       <div class="footer-credit">
         <span class="footer-credit-label">Dirancang &amp; dibangun oleh</span>
@@ -483,6 +513,13 @@
             </div>
 
             <div class="field field-full">
+              <label for="field-postUrl">URL postingan <span class="field-optional">(opsional)</span></label>
+              <input id="field-postUrl" name="postUrl" type="url" maxlength="500" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" aria-describedby="hint-postUrl error-postUrl">
+              <p class="field-hint" id="hint-postUrl">Tempel link YouTube, Instagram, atau TikTok agar views, likes, dan komentar bisa disinkronkan otomatis.</p>
+              <p class="field-error" id="error-postUrl" hidden></p>
+            </div>
+
+            <div class="field field-full">
               <label for="field-notes">Catatan produksi</label>
               <textarea id="field-notes" name="notes" rows="3" placeholder="Ide eksekusi, referensi, atau pengingat penting..." aria-describedby="error-notes"></textarea>
               <p class="field-error" id="error-notes" hidden></p>
@@ -551,7 +588,7 @@
         <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Batal hapus">×</button>
       </header>
       <div class="modal-body confirm-body">
-        <p id="confirm-dialog-desc">Konten ini akan dihapus permanen dari studio lokalmu.</p>
+        <p id="confirm-dialog-desc">Konten ini akan dihapus permanen dari studio cloud-mu.</p>
         <p class="confirm-title" id="confirm-item-title"></p>
       </div>
       <footer class="modal-actions">

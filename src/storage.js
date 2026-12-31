@@ -2,7 +2,7 @@ import { validateContentItem } from './validator.js';
 
 export const STORAGE_KEY = 'content-creator-manager:state';
 export const PREFS_KEY = 'content-creator-manager:prefs';
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const EXPORT_APP_ID = 'content-creator-manager';
 export const VIEW_MODES = Object.freeze(['focus', 'galeri', 'tabel', 'papan']);
 
@@ -196,7 +196,19 @@ function isValidItemList(items) {
   return true;
 }
 
-function normalizeItem(item) {
+export function normalizeSnapshot(snapshot) {
+  if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    return snapshot;
+  }
+
+  return {
+    ...snapshot,
+    source: snapshot.source === undefined ? 'manual' : snapshot.source,
+    fetchedAt: snapshot.fetchedAt === undefined ? null : snapshot.fetchedAt,
+  };
+}
+
+export function normalizeItem(item) {
   if (item === null || typeof item !== 'object' || Array.isArray(item)) {
     return item;
   }
@@ -205,11 +217,7 @@ function normalizeItem(item) {
     item.metricSnapshots === undefined
       ? []
       : Array.isArray(item.metricSnapshots)
-        ? item.metricSnapshots.map((snapshot) =>
-            snapshot !== null && typeof snapshot === 'object' && !Array.isArray(snapshot)
-              ? { ...snapshot }
-              : snapshot,
-          )
+        ? item.metricSnapshots.map(normalizeSnapshot)
         : item.metricSnapshots;
 
   return {
@@ -219,11 +227,29 @@ function normalizeItem(item) {
     evaluation: item.evaluation === undefined ? '' : item.evaluation,
     revenue: item.revenue === undefined ? 0 : item.revenue,
     revenueNote: item.revenueNote === undefined ? '' : item.revenueNote,
+    postUrl: item.postUrl === undefined || item.postUrl === null ? '' : item.postUrl,
   };
 }
 
-function normalizeItems(items) {
+export function normalizeItems(items) {
   return Array.isArray(items) ? items.map(normalizeItem) : items;
+}
+
+/**
+ * Snapshot dari cadangan/lokal lama (skema < 4) belum punya field `source`.
+ * Setelah normalisasi nilainya jatuh ke 'manual'; untuk data yang diimpor
+ * dari luar, tandai sebagai 'import' agar asal angkanya jujur di UI.
+ */
+function markLegacySnapshotsImported(items) {
+  return items.map((item) => ({
+    ...item,
+    metricSnapshots: Array.isArray(item.metricSnapshots)
+      ? item.metricSnapshots.map((snapshot) => ({
+          ...snapshot,
+          source: snapshot.source === 'manual' ? 'import' : snapshot.source,
+        }))
+      : item.metricSnapshots,
+  }));
 }
 
 function isValidPayload(payload, expectedVersion) {
@@ -300,9 +326,10 @@ export function loadContent(storage = getDefaultStorage(), now = new Date()) {
     parsed = null;
   }
 
-  // Migrasi non-destruktif v0.2 (skema 1) / v0.3 (skema 2) -> v0.4 (skema 3):
-  // archivedAt: null untuk v1, serta default tracker & evaluasi untuk keduanya.
-  if (isValidPayload(parsed, 1) || isValidPayload(parsed, 2)) {
+  // Migrasi non-destruktif skema 1/2/3 -> 4 (v1.0):
+  // archivedAt: null untuk v1, default tracker & evaluasi, postUrl kosong,
+  // dan snapshot lama diberi source 'manual'.
+  if (isValidPayload(parsed, 1) || isValidPayload(parsed, 2) || isValidPayload(parsed, 3)) {
     const items = normalizeItems(parsed.items);
     return { items, source: 'migrated', saved: saveContent(items, storage) };
   }
@@ -320,7 +347,53 @@ export function loadContent(storage = getDefaultStorage(), now = new Date()) {
 }
 
 /**
- * Menyusun payload cadangan JSON (v3) dari daftar item. Ekspor tidak
+ * Membaca data lokal peninggalan versi browser (v0.1–v0.5, skema 1–4) untuk
+ * ditawarkan sebagai impor ke cloud. Tidak pernah membuat data contoh dan
+ * mengembalikan null bila tidak ada payload lokal yang valid.
+ */
+export function readLegacyLocalData(storage = getDefaultStorage()) {
+  if (!isStorageUsable(storage)) {
+    return null;
+  }
+
+  let raw;
+  try {
+    raw = storage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+
+  if (!raw) {
+    return null;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const version = parsed.version;
+  if (![1, 2, 3, SCHEMA_VERSION].includes(version) || !isValidItemList(parsed.items)) {
+    return null;
+  }
+
+  const items = normalizeItems(parsed.items);
+
+  return {
+    items: version < SCHEMA_VERSION ? markLegacySnapshotsImported(items) : items,
+    sourceVersion: version,
+    preferences: loadPreferences(storage),
+  };
+}
+
+/**
+ * Menyusun payload cadangan JSON (v4) dari daftar item. Ekspor tidak
  * menyertakan preferensi tampilan karena key-nya terpisah.
  */
 export function buildExportPayload(items, now = new Date()) {
@@ -335,8 +408,8 @@ export function buildExportPayload(items, now = new Date()) {
 
 /**
  * Mem-parse isi file cadangan (string JSON atau objek). Menerima cadangan
- * skema 1, 2, maupun 3 (atau array item langsung); item lama dinormalisasi
- * ke bentuk v3 tanpa mengubah isi konten. Payload rusak/tidak valid ditolak
+ * skema 1, 2, 3, maupun 4 (atau array item langsung); item lama dinormalisasi
+ * ke bentuk v4 tanpa mengubah isi konten. Payload rusak/tidak valid ditolak
  * dengan pesan yang jelas.
  *
  * @returns {{ ok: true, items: object[], migrated: boolean, sourceVersion: number } | { ok: false, error: string }}
@@ -375,7 +448,7 @@ export function parseImportPayload(input) {
 
   const version = parsed.version;
 
-  if (![1, 2, SCHEMA_VERSION].includes(version)) {
+  if (![1, 2, 3, SCHEMA_VERSION].includes(version)) {
     return { ok: false, error: 'Versi cadangan tidak didukung.' };
   }
 
@@ -383,10 +456,13 @@ export function parseImportPayload(input) {
     return { ok: false, error: 'Data cadangan rusak atau berisi item yang tidak valid.' };
   }
 
+  const migrated = version < SCHEMA_VERSION;
+  const items = normalizeItems(parsed.items);
+
   return {
     ok: true,
-    items: normalizeItems(parsed.items),
-    migrated: version < SCHEMA_VERSION,
+    items: migrated ? markLegacySnapshotsImported(items) : items,
+    migrated,
     sourceVersion: version,
   };
 }

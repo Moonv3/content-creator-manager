@@ -36,14 +36,29 @@ import {
 } from './content-engine.js';
 import {
   VIEW_MODES,
-  loadContent,
-  loadPreferences,
-  savePreferences,
-  saveContent,
   buildExportPayload,
   parseImportPayload,
+  readLegacyLocalData,
 } from './storage.js';
 import { createSfxEngine } from './zine-fx.js';
+import { supabase, isSupabaseConfigured } from './supabase-client.js';
+import {
+  fetchItems,
+  fetchPreferences,
+  savePreferences as savePreferencesCloud,
+  fetchConnections,
+  disconnectPlatform,
+  fetchSyncLogs,
+  saveItemsDiff,
+  startPlatformOAuth,
+  requestMetricSync,
+  describeFunctionError,
+} from './cloud-store.js';
+import {
+  PLATFORM_TO_PROVIDER,
+  PROVIDER_LABELS,
+  SYNC_PROVIDERS,
+} from './platform-links.js';
 
 const STATUS_LABELS = Object.freeze({
   idea: 'Idea',
@@ -96,9 +111,19 @@ const state = {
   detailId: null,
   deletingId: null,
   pendingImport: null,
+  user: null,
+  connections: [],
+  syncLogs: [],
+  syncBusy: false,
+  authBusy: false,
+  legacyLocal: null,
+  disconnectArmed: null,
+  appStarted: false,
+  appLoading: false,
 };
 
 let idCounter = 0;
+let cloudWriteChain = Promise.resolve();
 
 function byId(id) {
   return document.getElementById(id);
@@ -107,6 +132,15 @@ function byId(id) {
 const els = {
   issueDate: byId('issue-date'),
   mainContent: byId('main-content'),
+  authGate: byId('auth-gate'),
+  authForm: byId('auth-form'),
+  authEmail: byId('auth-email'),
+  authSubmit: byId('auth-submit'),
+  authStatus: byId('auth-status'),
+  authConfigError: byId('auth-config-error'),
+  authUserEmail: byId('auth-user-email'),
+  btnLogout: byId('btn-logout'),
+  syncPanel: byId('sync-panel'),
   workspaceTabs: Array.from(document.querySelectorAll('.workspace-tab')),
   navStudioCount: byId('nav-studio-count'),
   navArchiveCount: byId('nav-archive-count'),
@@ -167,6 +201,7 @@ const els = {
   fieldTargetDate: byId('field-targetDate'),
   fieldHook: byId('field-hook'),
   fieldAudience: byId('field-audience'),
+  fieldPostUrl: byId('field-postUrl'),
   fieldNotes: byId('field-notes'),
   errorTitle: byId('error-title'),
   errorPlatform: byId('error-platform'),
@@ -175,6 +210,7 @@ const els = {
   errorTargetDate: byId('error-targetDate'),
   errorHook: byId('error-hook'),
   errorAudience: byId('error-audience'),
+  errorPostUrl: byId('error-postUrl'),
   errorNotes: byId('error-notes'),
   hookCounter: byId('hook-counter'),
 
@@ -197,6 +233,7 @@ const FORM_FIELDS = [
   { name: 'targetDate', input: els.fieldTargetDate, error: els.errorTargetDate },
   { name: 'hook', input: els.fieldHook, error: els.errorHook },
   { name: 'audience', input: els.fieldAudience, error: els.errorAudience },
+  { name: 'postUrl', input: els.fieldPostUrl, error: els.errorPostUrl },
   { name: 'notes', input: els.fieldNotes, error: els.errorNotes },
 ];
 
@@ -479,8 +516,24 @@ function syncFxControls() {
   }
 }
 
+function enqueueCloudWrite(task) {
+  const run = cloudWriteChain.then(task, task);
+  cloudWriteChain = run.catch(() => {});
+  return run;
+}
+
 function persistPreferences() {
-  return savePreferences({ view: state.view, sfx: state.sfx, motion: state.motion });
+  if (!supabase || !state.user) {
+    return Promise.resolve(false);
+  }
+  const userId = state.user.id;
+  const snapshot = { view: state.view, sfx: state.sfx, motion: state.motion };
+  return enqueueCloudWrite(() => savePreferencesCloud(supabase, userId, snapshot))
+    .then(() => true)
+    .catch((error) => {
+      showToast(`Preferensi gagal disimpan ke cloud: ${error.message}`, 'error', 6500);
+      return false;
+    });
 }
 
 function toggleSfxPreference(origin = null) {
@@ -2148,6 +2201,7 @@ function buildReport() {
 }
 
 function renderReport() {
+  renderSyncPanel();
   if (!els.reportContent) {
     return;
   }
@@ -2193,17 +2247,26 @@ function setWorkspacePage(page) {
 /* --------------------------------------------------------------- toasts */
 
 function commitItems(nextItems, { successMessage = null, sound = 'success' } = {}) {
-  state.items = nextItems;
-  const saved = saveContent(nextItems);
-  renderAll();
+  const previousItems = state.items;
+  const user = state.user;
 
-  if (!saved) {
-    showToast(
-      'Perubahan ada di memori, tapi gagal ditulis ke penyimpanan lokal. Cek izin atau kuota browser.',
-      'error',
-    );
+  if (!supabase || !user) {
+    showToast('Sesi cloud belum siap. Tunggu sebentar atau muat ulang halaman.', 'error');
     return false;
   }
+
+  // Optimistis: UI langsung memakai state baru, lalu selisihnya disimpan
+  // berurutan ke Supabase. Kegagalan jaringan tidak menghilangkan data di layar.
+  state.items = nextItems;
+  renderAll();
+
+  enqueueCloudWrite(() => saveItemsDiff(supabase, user.id, previousItems, nextItems)).catch((error) => {
+    showToast(
+      `Perubahan ada di memori, tapi gagal disimpan ke cloud: ${error.message}`,
+      'error',
+      7500,
+    );
+  });
 
   if (successMessage) {
     showToast(successMessage, 'success');
@@ -2353,6 +2416,7 @@ function openFormDialog(itemId = null, presetStatus = null, opener = null) {
     els.fieldTargetDate.value = existing.targetDate || '';
     els.fieldHook.value = existing.hook || '';
     els.fieldAudience.value = existing.audience || '';
+    els.fieldPostUrl.value = existing.postUrl || '';
     els.fieldNotes.value = existing.notes || '';
     els.contentDialogKicker.textContent = 'FORM // EDIT KONTEN';
     els.contentDialogTitle.textContent = 'Edit Konten';
@@ -2366,6 +2430,7 @@ function openFormDialog(itemId = null, presetStatus = null, opener = null) {
     els.fieldTargetDate.value = '';
     els.fieldHook.value = '';
     els.fieldAudience.value = '';
+    els.fieldPostUrl.value = '';
     els.fieldNotes.value = '';
     els.contentDialogKicker.textContent = 'FORM // KONTEN BARU';
     els.contentDialogTitle.textContent = 'Tulis Konten';
@@ -2418,6 +2483,7 @@ function handleFormSubmit(event) {
     targetDate: els.fieldTargetDate.value.trim(),
     hook: els.fieldHook.value.trim(),
     audience: els.fieldAudience.value.trim(),
+    postUrl: els.fieldPostUrl.value.trim(),
     checklist: existing ? existing.checklist.map((step) => ({ ...step })) : [],
     notes: els.fieldNotes.value.trim(),
     createdAt: existing ? existing.createdAt : new Date().toISOString(),
@@ -2632,6 +2698,8 @@ function buildTrackerSection(item) {
       views: parseWholeNumberInput(viewsInput.value),
       likes: rawLikes === '' ? 0 : parseWholeNumberInput(rawLikes),
       comments: rawComments === '' ? 0 : parseWholeNumberInput(rawComments),
+      source: 'manual',
+      fetchedAt: null,
     };
     const validation = validateMetricSnapshot(candidate);
     const inputByField = {
@@ -2693,6 +2761,9 @@ function buildTrackerSection(item) {
       if (isLatest) {
         head.append(el('span', { class: 'tag tag-latest' }, 'Terbaru'));
       }
+      const sourceKey = snapshot.source === 'auto' ? 'auto' : snapshot.source === 'import' ? 'import' : 'manual';
+      const sourceLabel = sourceKey === 'auto' ? 'Otomatis' : sourceKey === 'import' ? 'Impor' : 'Manual';
+      head.append(el('span', { class: `tag tag-source tag-source-${sourceKey}` }, sourceLabel));
       row.append(
         head,
         el(
@@ -2923,6 +2994,10 @@ function renderDetailBody(item) {
   if (clashCount >= 2) {
     top.append(el('span', { class: 'tag tag-clash' }, `PADAT! ${clashCount}`));
   }
+  const postUrl = typeof item.postUrl === 'string' ? item.postUrl.trim() : '';
+  if (postUrl && PLATFORM_TO_PROVIDER[item.platform]) {
+    top.append(el('span', { class: 'tag tag-sync' }, 'Sync siap'));
+  }
   nodes.push(top);
 
   nodes.push(el('h3', { class: 'detail-title' }, item.title));
@@ -2973,6 +3048,36 @@ function renderDetailBody(item) {
       el('dd', { class: 'detail-meta-value' }, formatCreatedAt(item.createdAt)),
     ),
   ];
+
+  if (postUrl) {
+    let hostLabel = postUrl;
+    try {
+      hostLabel = new URL(postUrl).hostname.replace(/^www\./, '');
+    } catch {
+      hostLabel = postUrl;
+    }
+    metaItems.push(
+      el(
+        'div',
+        { class: 'detail-meta-item' },
+        el('dt', { class: 'detail-meta-label' }, 'URL postingan'),
+        el(
+          'dd',
+          { class: 'detail-meta-value' },
+          el(
+            'a',
+            {
+              class: 'detail-post-link',
+              href: postUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            },
+            hostLabel,
+          ),
+        ),
+      ),
+    );
+  }
 
   if (archived) {
     metaItems.push(
@@ -3096,8 +3201,8 @@ function openDeleteDialog(itemId, opener = null) {
 
   state.deletingId = item.id;
   els.confirmDesc.textContent = isArchivedItem(item)
-    ? 'Konten ini akan dihapus permanen dari arsip lokalmu.'
-    : 'Konten ini akan dihapus permanen dari studio lokalmu.';
+    ? 'Konten ini akan dihapus permanen dari arsip cloud-mu.'
+    : 'Konten ini akan dihapus permanen dari studio cloud-mu.';
   els.confirmItemTitle.textContent = item.title;
   showDialog(els.confirmDialog, opener);
 
@@ -3203,11 +3308,19 @@ function addMetricSnapshot(itemId, snapshot) {
   }
 
   const current = Array.isArray(item.metricSnapshots) ? item.metricSnapshots : [];
+  const normalizedSnapshot = {
+    ...snapshot,
+    source: ['manual', 'import', 'auto'].includes(snapshot.source) ? snapshot.source : 'manual',
+    fetchedAt: snapshot.fetchedAt ?? null,
+  };
   const nextItems = state.items.map((entry) =>
     entry.id === itemId
       ? {
           ...entry,
-          metricSnapshots: [...current.map((existing) => ({ ...existing })), { ...snapshot }],
+          metricSnapshots: [
+            ...current.map((existing) => ({ ...existing })),
+            normalizedSnapshot,
+          ],
         }
       : entry,
   );
@@ -3361,7 +3474,7 @@ async function handleImportFile(event) {
   state.pendingImport = { items: result.items, migrated: result.migrated };
   els.importSummary.textContent =
     `${result.items.length} konten dari “${file.name}” akan menggantikan ${state.items.length} konten saat ini.` +
-    (result.migrated ? ' Cadangan versi lama akan dimigrasikan ke format v0.4.' : '');
+    (result.migrated ? ' Cadangan versi lama akan dimigrasikan ke format v1.0.' : '');
   showDialog(els.importDialog, els.btnImportJson);
 
   const cancelButton = els.importDialog.querySelector('.modal-actions [data-close-dialog]');
@@ -3373,6 +3486,7 @@ async function handleImportFile(event) {
 function handleConfirmImport() {
   const pending = state.pendingImport;
   state.pendingImport = null;
+  state.legacyLocal = null;
   closeDialog(els.importDialog);
 
   if (!pending) {
@@ -3385,7 +3499,7 @@ function handleConfirmImport() {
   state.deletingId = null;
 
   const message = pending.migrated
-    ? `Cadangan versi lama dimigrasikan ke format v0.4: ${pending.items.length} konten dimuat.`
+    ? `Cadangan versi lama dimigrasikan ke format v1.0: ${pending.items.length} konten dimuat.`
     : `Cadangan berhasil diimpor: ${pending.items.length} konten dimuat.`;
   commitItems(pending.items, { successMessage: message });
 
@@ -3678,6 +3792,911 @@ function handleContentSubmit(event) {
   addChecklistStep(form.dataset.id, form);
 }
 
+/* ------------------------------------------------- auth & cloud sync (v1.0) */
+
+const AUTH_RESEND_COOLDOWN_SECONDS = 30;
+const DEFAULT_AUTH_LABEL = 'Kirim Tautan Masuk';
+let authCooldownTimer = null;
+
+const PROVIDER_COPY = Object.freeze({
+  youtube: {
+    hint: 'Tempel URL video YouTube (watch, shorts, atau youtu.be) di konten untuk menarik views, likes, dan komentar.',
+    need: 'Google Cloud project + YouTube Data API v3',
+  },
+  instagram: {
+    hint: 'Tempel URL postingan Instagram (/p/ atau /reel/) dari akun Business/Creator yang terhubung ke Facebook Page.',
+    need: 'Akun IG Business/Creator + Facebook Page + Meta app',
+  },
+  tiktok: {
+    hint: 'Tempel URL video TikTok (format /video/…) untuk menarik views, likes, dan komentar lewat TikTok Display API.',
+    need: 'TikTok for Developers + scope video.list',
+  },
+});
+
+function setAuthStatus(message, type = 'info') {
+  if (!els.authStatus) {
+    return;
+  }
+  els.authStatus.textContent = message || '';
+  els.authStatus.dataset.type = type;
+  els.authStatus.hidden = !message;
+}
+
+function setAuthConfigError(message) {
+  if (!els.authConfigError) {
+    return;
+  }
+  els.authConfigError.textContent = message || '';
+  els.authConfigError.hidden = !message;
+}
+
+function setAuthBusy(busy, label = null) {
+  state.authBusy = Boolean(busy);
+  if (els.authSubmit) {
+    els.authSubmit.disabled = Boolean(busy);
+    els.authSubmit.textContent = label || DEFAULT_AUTH_LABEL;
+  }
+  if (els.authEmail) {
+    els.authEmail.disabled = Boolean(busy);
+  }
+}
+
+function stopAuthCooldown({ resetLabel = true } = {}) {
+  if (authCooldownTimer) {
+    clearInterval(authCooldownTimer);
+    authCooldownTimer = null;
+  }
+  if (resetLabel) {
+    setAuthBusy(false, DEFAULT_AUTH_LABEL);
+  }
+}
+
+function startAuthCooldown(seconds) {
+  if (authCooldownTimer) {
+    clearInterval(authCooldownTimer);
+  }
+  let remaining = seconds;
+  const paint = () => {
+    if (remaining <= 0) {
+      authCooldownTimer = null;
+      setAuthBusy(false, 'Kirim Ulang Tautan');
+      return;
+    }
+    setAuthBusy(true, `Tunggu ${remaining} dtk`);
+    remaining -= 1;
+  };
+  paint();
+  authCooldownTimer = setInterval(paint, 1000);
+}
+
+function showAuthGate(message = '', type = 'info') {
+  document.body.classList.add('auth-locked');
+  document.body.classList.remove('auth-loading');
+  if (els.authGate) {
+    els.authGate.hidden = false;
+  }
+  if (message) {
+    setAuthStatus(message, type);
+  }
+}
+
+function showApp() {
+  if (els.authGate) {
+    els.authGate.hidden = true;
+  }
+  document.body.classList.remove('auth-locked', 'auth-loading');
+}
+
+function readAuthUrlError() {
+  const parts = [window.location.hash, window.location.search];
+  for (const part of parts) {
+    if (!part) {
+      continue;
+    }
+    const params = new URLSearchParams(part.replace(/^[?#]/, ''));
+    const error = params.get('error');
+    if (error) {
+      return (
+        params.get('error_description') ||
+        params.get('error_code') ||
+        error
+      ).replace(/\+/g, ' ');
+    }
+  }
+  return '';
+}
+
+function stripAuthErrorFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+    for (const key of ['error', 'error_code', 'error_description']) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+      }
+      if (hashParams.has(key)) {
+        hashParams.delete(key);
+      }
+    }
+    const hashString = hashParams.toString();
+    const next =
+      url.pathname + (url.search || '') + (hashString ? `#${hashString}` : '');
+    window.history.replaceState({}, '', next);
+  } catch {
+    // abaikan; URL tidak diubah bila gagal di-parse.
+  }
+}
+
+function resetAppState() {
+  state.items = [];
+  state.user = null;
+  state.connections = [];
+  state.syncLogs = [];
+  state.syncBusy = false;
+  state.legacyLocal = null;
+  state.disconnectArmed = null;
+  state.appStarted = false;
+  state.appLoading = false;
+  state.expanded.clear();
+  state.editingId = null;
+  state.detailId = null;
+  state.deletingId = null;
+  state.pendingImport = null;
+  state.page = 'studio';
+  state.filters = { ...DEFAULT_FILTERS };
+  state.archiveFilters = { ...DEFAULT_ARCHIVE_FILTERS };
+  cloudWriteChain = Promise.resolve();
+}
+
+async function loadCloudData(userId) {
+  const [preferences, items, connections, logs] = await Promise.all([
+    fetchPreferences(supabase, userId),
+    fetchItems(supabase, userId),
+    fetchConnections(supabase),
+    fetchSyncLogs(supabase, userId),
+  ]);
+  return { preferences, items, connections, logs };
+}
+
+async function startApp(user) {
+  if (!supabase || !user) {
+    return;
+  }
+  state.user = user;
+  state.appLoading = true;
+  state.appStarted = false;
+  state.disconnectArmed = null;
+
+  if (els.authUserEmail) {
+    els.authUserEmail.textContent = user.email || 'Akun terhubung';
+  }
+  document.body.classList.add('auth-loading');
+  if (els.authGate) {
+    els.authGate.hidden = false;
+  }
+  setAuthConfigError('');
+  setAuthBusy(true, 'Memuat studio...');
+  setAuthStatus('Menyiapkan studio dari cloud...', 'info');
+
+  try {
+    const data = await loadCloudData(user.id);
+    if (!state.user || state.user.id !== user.id) {
+      return;
+    }
+    state.view = data.preferences.view;
+    state.sfx = data.preferences.sfx;
+    state.motion = data.preferences.motion;
+    state.items = data.items;
+    state.connections = data.connections;
+    state.syncLogs = data.logs;
+    state.legacyLocal = data.items.length === 0 ? readLegacyLocalData() : null;
+    state.filters = { ...DEFAULT_FILTERS };
+    state.archiveFilters = { ...DEFAULT_ARCHIVE_FILTERS };
+    state.expanded.clear();
+    state.page = 'studio';
+    state.appStarted = true;
+    state.appLoading = false;
+
+    stopAuthCooldown();
+    syncFxControls();
+    els.issueDate.textContent = formatIssueDate(new Date());
+    syncFilterControls();
+    syncArchiveFilterControls();
+    showApp();
+    setAuthStatus('', 'info');
+    renderAll();
+    handleUrlResult();
+
+    if (state.legacyLocal && state.legacyLocal.items.length > 0) {
+      showToast(
+        `Data lokal lama ditemukan (${state.legacyLocal.items.length} konten). Buka tab Laporan untuk mengimpornya ke cloud.`,
+        'info',
+        7000,
+      );
+    }
+  } catch (error) {
+    if (!state.user || state.user.id !== user.id) {
+      return;
+    }
+    state.appLoading = false;
+    state.appStarted = false;
+    showAuthGate();
+    setAuthBusy(false, 'Coba Muat Ulang');
+    setAuthStatus(`Gagal memuat data cloud: ${error.message}`, 'error');
+  }
+}
+
+function handleUrlResult() {
+  const params = new URLSearchParams(window.location.search);
+  const connected = (params.get('connected') || '').toLowerCase();
+  const oauthError = params.get('oauth');
+  if (!connected && !oauthError) {
+    return;
+  }
+
+  if (connected && SYNC_PROVIDERS.includes(connected)) {
+    showToast(
+      `Akun ${PROVIDER_LABELS[connected]} berhasil terhubung. Klik Sinkronkan untuk mengambil metrik.`,
+      'success',
+      7000,
+    );
+  } else if (oauthError === 'error') {
+    showToast(
+      `Koneksi platform gagal: ${params.get('message') || 'coba lagi.'}`,
+      'error',
+      8500,
+    );
+  }
+
+  params.delete('connected');
+  params.delete('oauth');
+  params.delete('message');
+  params.delete('platform');
+  const query = params.toString();
+  window.history.replaceState(
+    {},
+    '',
+    `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+  );
+}
+
+function handleSession(session) {
+  if (!supabase) {
+    return;
+  }
+  const user = session && session.user ? session.user : null;
+  if (user) {
+    if (state.user && state.user.id === user.id && (state.appStarted || state.appLoading)) {
+      return;
+    }
+    if (state.user && state.user.id !== user.id) {
+      resetAppState();
+      renderAll();
+    }
+    startApp(user);
+    return;
+  }
+
+  if (state.user || state.appStarted) {
+    resetAppState();
+    renderAll();
+  }
+  showAuthGate();
+}
+
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  if (!supabase) {
+    return;
+  }
+  if (state.authBusy) {
+    return;
+  }
+
+  // Gagal memuat data cloud sebelumnya: tombol berubah jadi "Coba Muat Ulang".
+  if (state.user && !state.appStarted) {
+    startApp(state.user);
+    return;
+  }
+
+  const email = (els.authEmail.value || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    setAuthStatus('Masukkan alamat email yang valid, mis. nama@email.com.', 'error');
+    els.authEmail.focus();
+    return;
+  }
+
+  setAuthConfigError('');
+  setAuthStatus('Mengirim tautan masuk ke email kamu...', 'info');
+  setAuthBusy(true, 'Mengirim...');
+
+  try {
+    const { error } = await supabase.auth.signInWithOtp({
+      email,
+      options: {
+        emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
+        shouldCreateUser: true,
+      },
+    });
+    if (error) {
+      const message = String(error.message || '');
+      let friendly = message || 'Gagal mengirim tautan masuk.';
+      if (/rate|limit|security/i.test(message)) {
+        friendly = `Terlalu cepat atau terlalu banyak permintaan. Tunggu sebentar lalu coba lagi. (${message})`;
+      } else if (/redirect|url/i.test(message)) {
+        friendly = `URL aplikasi belum diizinkan di pengaturan Redirect URLs Supabase Auth. (${message})`;
+      }
+      setAuthBusy(false, DEFAULT_AUTH_LABEL);
+      setAuthStatus(friendly, 'error');
+      return;
+    }
+
+    setAuthStatus(
+      `Tautan masuk sudah dikirim ke ${email}. Buka email itu di perangkat ini untuk masuk. Tidak ketemu? Cek folder spam atau promosi.`,
+      'success',
+    );
+    startAuthCooldown(AUTH_RESEND_COOLDOWN_SECONDS);
+  } catch (error) {
+    setAuthBusy(false, DEFAULT_AUTH_LABEL);
+    setAuthStatus(
+      `Gagal mengirim tautan masuk: ${error && error.message ? error.message : 'periksa koneksi internet.'}`,
+      'error',
+    );
+  }
+}
+
+function closeAllDialogs() {
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    try {
+      closeDialog(dialog);
+    } catch {
+      // abaikan dialog yang tidak bisa ditutup
+    }
+  }
+}
+
+async function handleLogout() {
+  if (!supabase) {
+    return;
+  }
+  if (state.authBusy && state.appLoading) {
+    return;
+  }
+  stopAuthCooldown();
+  try {
+    await cloudWriteChain;
+  } catch {
+    // antrean yang gagal tidak boleh menghalangi logout
+  }
+  try {
+    await supabase.auth.signOut();
+  } catch {
+    // sesi lokal tetap dibersihkan di bawah
+  }
+  closeAllDialogs();
+  resetAppState();
+  renderAll();
+  if (els.authEmail) {
+    els.authEmail.value = '';
+  }
+  if (els.authUserEmail) {
+    els.authUserEmail.textContent = '';
+  }
+  setAuthBusy(false, DEFAULT_AUTH_LABEL);
+  showAuthGate('Kamu sudah keluar dari Studio. Masuk lagi kapan saja lewat tautan email.', 'info');
+}
+
+/* --------------------------------------------- sync panel & legacy import */
+
+function formatSyncTime(value) {
+  if (!value) {
+    return 'Belum pernah';
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return '—';
+  }
+  try {
+    return date.toLocaleString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return date.toISOString();
+  }
+}
+
+function syncStatusFor(connection) {
+  if (!connection) {
+    return { text: 'Belum terhubung', tone: 'off' };
+  }
+  if (connection.status === 'error') {
+    return { text: 'Perlu dihubungkan ulang', tone: 'error' };
+  }
+  if (connection.last_sync_status === 'success') {
+    return { text: 'Sinkron berhasil', tone: 'ok' };
+  }
+  if (connection.last_sync_status === 'partial') {
+    return { text: 'Sinkron sebagian', tone: 'warn' };
+  }
+  if (connection.last_sync_status === 'error') {
+    return { text: 'Sinkron gagal', tone: 'error' };
+  }
+  return { text: 'Terhubung', tone: 'ok' };
+}
+
+function buildSyncCard(provider, connection) {
+  const copy = PROVIDER_COPY[provider];
+  const status = syncStatusFor(connection);
+  const label = PROVIDER_LABELS[provider] || provider;
+  const card = el('article', {
+    class: `sync-card sync-card-${provider}${connection ? ' is-connected' : ''}`,
+    dataset: { provider },
+  });
+
+  const head = el(
+    'div',
+    { class: 'sync-card-head' },
+    el(
+      'div',
+      { class: 'sync-card-tags' },
+      el('span', { class: 'sync-provider' }, label),
+      el('span', { class: `sync-status sync-status-${status.tone}` }, status.text),
+    ),
+  );
+  if (connection && connection.platform_username) {
+    head.append(el('span', { class: 'sync-account' }, connection.platform_username));
+  }
+  card.append(head);
+
+  card.append(el('p', { class: 'sync-card-hint' }, copy.hint));
+
+  if (connection) {
+    card.append(
+      el(
+        'p',
+        { class: 'sync-card-meta' },
+        `Terhubung ${formatSyncTime(connection.connected_at)} · Sinkron terakhir ${formatSyncTime(connection.last_sync_at)}`,
+      ),
+    );
+    if (connection.last_sync_message) {
+      card.append(el('p', { class: 'sync-card-message' }, connection.last_sync_message));
+    }
+  } else {
+    card.append(el('p', { class: 'sync-card-meta' }, `Butuh: ${copy.need}.`));
+  }
+
+  const actions = el('div', { class: 'sync-card-actions' });
+  if (connection) {
+    actions.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-ink',
+          dataset: { syncAction: 'run', platform: provider },
+          disabled: state.syncBusy,
+        },
+        `Sinkronkan ${label}`,
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class:
+            state.disconnectArmed === provider
+              ? 'btn btn-small btn-danger-solid'
+              : 'btn btn-small btn-danger',
+          dataset: { syncAction: 'disconnect', platform: provider },
+          disabled: state.syncBusy,
+        },
+        state.disconnectArmed === provider ? 'Yakin? Putuskan' : 'Putuskan',
+      ),
+    );
+  } else {
+    actions.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-ink',
+          dataset: { syncAction: 'connect', platform: provider },
+          disabled: state.syncBusy,
+        },
+        `Hubungkan ${label}`,
+      ),
+    );
+  }
+  card.append(actions);
+  return card;
+}
+
+function renderSyncPanel() {
+  const container = els.syncPanel;
+  if (!container) {
+    return;
+  }
+  container.replaceChildren();
+  if (!state.user || !state.appStarted) {
+    return;
+  }
+
+  const byProvider = new Map(
+    (state.connections || []).map((connection) => [connection.platform, connection]),
+  );
+  const connectedCount = SYNC_PROVIDERS.filter((provider) => byProvider.has(provider)).length;
+
+  const head = el(
+    'div',
+    { class: 'sync-head' },
+    el(
+      'div',
+      { class: 'sync-head-copy' },
+      el('p', { class: 'sync-kicker' }, 'KONEKSI & SINKRONISASI'),
+      el('h3', { class: 'sync-title' }, 'Metrik Otomatis dari Platform'),
+      el(
+        'p',
+        { class: 'sync-note' },
+        'Hubungkan akun YouTube, Instagram, atau TikTok. Token disimpan terenkripsi di server dan tidak pernah dikirim ke browser. Sinkron otomatis berjalan tiap hari pukul 03.00 WIB; tombol di bawah untuk sinkron sekarang.',
+      ),
+    ),
+    el(
+      'div',
+      { class: 'sync-head-actions' },
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ink',
+          dataset: { syncAction: 'run-all' },
+          disabled: state.syncBusy || connectedCount === 0,
+        },
+        state.syncBusy ? 'Menyinkronkan...' : 'Sinkronkan Semua',
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn',
+          dataset: { syncAction: 'refresh' },
+          disabled: state.syncBusy,
+        },
+        'Muat Ulang Data',
+      ),
+    ),
+  );
+  container.append(head);
+
+  if (state.legacyLocal && state.legacyLocal.items.length > 0) {
+    container.append(
+      el(
+        'div',
+        { class: 'sync-legacy' },
+        el(
+          'div',
+          { class: 'sync-legacy-copy' },
+          el(
+            'strong',
+            {},
+            `Data lokal lama ditemukan: ${state.legacyLocal.items.length} konten`,
+          ),
+          el(
+            'p',
+            {},
+            'Versi sebelumnya menyimpan data di browser ini. Impor ke akun cloud agar bisa diakses dari perangkat lain dan ikut tersinkron.',
+          ),
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-ink',
+            dataset: { syncAction: 'import-legacy' },
+            disabled: state.syncBusy,
+          },
+          'Impor ke Cloud',
+        ),
+      ),
+    );
+  }
+
+  const grid = el('div', { class: 'sync-grid' });
+  for (const provider of SYNC_PROVIDERS) {
+    grid.append(buildSyncCard(provider, byProvider.get(provider) || null));
+  }
+  container.append(grid);
+
+  const logRows = Array.isArray(state.syncLogs) ? state.syncLogs.slice(0, 8) : [];
+  const logSection = el(
+    'div',
+    { class: 'sync-logs' },
+    el('h4', { class: 'sync-logs-title' }, 'Riwayat Sinkronisasi'),
+  );
+  if (logRows.length === 0) {
+    logSection.append(
+      el('p', { class: 'sync-empty-note' }, 'Belum ada riwayat sinkronisasi. Jalankan sinkron setelah akun terhubung.'),
+    );
+  } else {
+    const list = el('ul', { class: 'sync-log-list' });
+    for (const log of logRows) {
+      const statusLabel =
+        log.status === 'success' ? 'Berhasil' : log.status === 'partial' ? 'Sebagian' : 'Gagal';
+      list.append(
+        el(
+          'li',
+          { class: `sync-log sync-log-${log.status}` },
+          el('span', { class: 'sync-log-time' }, formatSyncTime(log.created_at)),
+          el('span', { class: 'sync-log-platform' }, PROVIDER_LABELS[log.platform] || log.platform),
+          el('span', { class: `sync-log-status sync-log-status-${log.status}` }, statusLabel),
+          el('span', { class: 'sync-log-msg' }, log.message || '—'),
+        ),
+      );
+    }
+    logSection.append(list);
+  }
+  container.append(logSection);
+}
+
+function focusSyncControl(action, platform = null) {
+  if (!els.syncPanel) {
+    return;
+  }
+  const selector = platform
+    ? `button[data-sync-action="${action}"][data-platform="${platform}"]`
+    : `button[data-sync-action="${action}"]`;
+  const target = els.syncPanel.querySelector(selector);
+  if (target) {
+    target.focus({ preventScroll: true });
+  }
+}
+
+async function refreshCloudData({ silent = false } = {}) {
+  if (!supabase || !state.user) {
+    return false;
+  }
+  const userId = state.user.id;
+  try {
+    const data = await enqueueCloudWrite(() => loadCloudData(userId));
+    if (!state.user || state.user.id !== userId) {
+      return false;
+    }
+    state.view = data.preferences.view;
+    state.sfx = data.preferences.sfx;
+    state.motion = data.preferences.motion;
+    state.items = data.items;
+    state.connections = data.connections;
+    state.syncLogs = data.logs;
+    if (data.items.length > 0) {
+      state.legacyLocal = null;
+    }
+    state.disconnectArmed = null;
+    syncFxControls();
+    renderAll();
+    if (state.detailId) {
+      refreshDetailTracker(state.detailId);
+    }
+    if (!silent) {
+      showToast('Data cloud dimuat ulang.', 'success');
+    }
+    return true;
+  } catch (error) {
+    if (!silent) {
+      showToast(`Gagal memuat ulang data: ${error.message}`, 'error', 6500);
+    }
+    return false;
+  }
+}
+
+async function runMetricSync(platform = null) {
+  if (!supabase || !state.user || state.syncBusy) {
+    return;
+  }
+  state.syncBusy = true;
+  state.disconnectArmed = null;
+  renderSyncPanel();
+
+  try {
+    const result = await requestMetricSync(supabase, platform);
+    const results = Array.isArray(result.results) ? result.results : [];
+    if (results.length === 0) {
+      showToast(
+        result.message || 'Belum ada akun platform yang terhubung untuk disinkronkan.',
+        'info',
+        6000,
+      );
+    } else {
+      const ok = results.filter((entry) => entry.status === 'success').length;
+      const partial = results.filter((entry) => entry.status === 'partial').length;
+      const failed = results.filter((entry) => entry.status === 'error');
+      const details = results
+        .map(
+          (entry) =>
+            `${PROVIDER_LABELS[entry.platform] || entry.platform}: ${entry.snapshotsCreated || 0} baru, ${entry.snapshotsUpdated || 0} diperbarui`,
+        )
+        .join(' · ');
+      const tone = failed.length > 0 ? 'error' : partial > 0 ? 'info' : 'success';
+      const headline =
+        failed.length > 0
+          ? `${ok + partial} dari ${results.length} platform tersinkron.`
+          : `Sinkron selesai untuk ${results.length} platform.`;
+      const firstError = failed.length > 0 ? ` ${failed[0].message}` : '';
+      showToast(`${headline} ${details}.${firstError}`, tone, 8500);
+      if (tone === 'success') {
+        playSfx('success');
+      }
+    }
+    await refreshCloudData({ silent: true });
+  } catch (error) {
+    showToast(`Sinkronisasi gagal: ${error.message}`, 'error', 7500);
+  } finally {
+    state.syncBusy = false;
+    renderSyncPanel();
+  }
+}
+
+async function connectPlatform(platform) {
+  if (!supabase || !state.user || state.syncBusy) {
+    return;
+  }
+  state.syncBusy = true;
+  state.disconnectArmed = null;
+  renderSyncPanel();
+
+  try {
+    const url = await startPlatformOAuth(supabase, platform);
+    showToast(`Mengarahkan ke halaman izin ${PROVIDER_LABELS[platform]}...`, 'info', 4000);
+    window.location.assign(url);
+  } catch (error) {
+    showToast(
+      `Tidak bisa memulai koneksi ${PROVIDER_LABELS[platform]}: ${error.message}`,
+      'error',
+      8000,
+    );
+    state.syncBusy = false;
+    renderSyncPanel();
+    focusSyncControl('connect', platform);
+  }
+}
+
+async function disconnectPlatformAndRefresh(platform) {
+  if (!supabase || !state.user || state.syncBusy) {
+    return;
+  }
+  state.syncBusy = true;
+  renderSyncPanel();
+
+  try {
+    const removed = await disconnectPlatform(supabase, platform);
+    state.disconnectArmed = null;
+    state.connections = (state.connections || []).filter(
+      (connection) => connection.platform !== platform,
+    );
+    try {
+      state.syncLogs = await fetchSyncLogs(supabase, state.user.id);
+    } catch {
+      // riwayat log gagal dimuat tidak membatalkan pemutusan koneksi
+    }
+    showToast(
+      removed
+        ? `Koneksi ${PROVIDER_LABELS[platform]} diputus. Snapshot yang sudah tercatat tetap tersimpan.`
+        : `Tidak ada koneksi ${PROVIDER_LABELS[platform]} yang aktif.`,
+      removed ? 'success' : 'info',
+      6000,
+    );
+  } catch (error) {
+    showToast(`Gagal memutus koneksi: ${error.message}`, 'error', 7000);
+  } finally {
+    state.syncBusy = false;
+    renderSyncPanel();
+  }
+}
+
+function importLegacyLocal() {
+  const legacy = state.legacyLocal;
+  if (!legacy || !Array.isArray(legacy.items) || legacy.items.length === 0) {
+    return;
+  }
+  if (legacy.items.length > 0 && state.items.length > 0) {
+    state.legacyLocal = null;
+    renderSyncPanel();
+    return;
+  }
+  const imported = legacy.items.map((item) => normalizeImportedItem(item));
+  const ok = commitItems(imported, {
+    successMessage: `Data lokal berhasil diimpor ke cloud: ${imported.length} konten.`,
+  });
+  if (!ok) {
+    return;
+  }
+  state.legacyLocal = null;
+  if (legacy.preferences) {
+    state.view = legacy.preferences.view;
+    state.sfx = legacy.preferences.sfx;
+    state.motion = legacy.preferences.motion;
+    syncFxControls();
+    persistPreferences();
+    // renderAll agar tampilan (fokus/galeri/tabel/papan) ikut mengikuti preferensi lama.
+    renderAll();
+  }
+  renderSyncPanel();
+}
+
+function normalizeImportedItem(item) {
+  return {
+    ...item,
+    metricSnapshots: Array.isArray(item.metricSnapshots)
+      ? item.metricSnapshots.map((snapshot) => ({
+          ...snapshot,
+          source: ['manual', 'import', 'auto'].includes(snapshot.source)
+            ? snapshot.source
+            : 'import',
+          fetchedAt: snapshot.fetchedAt ?? null,
+        }))
+      : [],
+  };
+}
+
+function handleSyncPanelClick(event) {
+  const trigger = event.target.closest('button[data-sync-action]');
+  if (!trigger || !els.syncPanel.contains(trigger)) {
+    return;
+  }
+  const action = trigger.dataset.syncAction;
+  const platform = trigger.dataset.platform || null;
+
+  if (action === 'refresh') {
+    refreshCloudData();
+    return;
+  }
+  if (action === 'run-all') {
+    runMetricSync(null);
+    return;
+  }
+  if (action === 'run' && platform) {
+    runMetricSync(platform);
+    return;
+  }
+  if (action === 'connect' && platform) {
+    connectPlatform(platform);
+    return;
+  }
+  if (action === 'disconnect' && platform) {
+    if (state.disconnectArmed === platform) {
+      disconnectPlatformAndRefresh(platform);
+    } else {
+      state.disconnectArmed = platform;
+      renderSyncPanel();
+      focusSyncControl('disconnect', platform);
+    }
+    return;
+  }
+  if (action === 'import-legacy') {
+    state.disconnectArmed = null;
+    importLegacyLocal();
+  }
+}
+
+function bindAuthEvents() {
+  if (els.authForm) {
+    els.authForm.addEventListener('submit', handleAuthSubmit);
+  }
+  if (els.authEmail) {
+    els.authEmail.addEventListener('input', () => {
+      if (els.authStatus && els.authStatus.dataset.type === 'error') {
+        setAuthStatus('', 'info');
+      }
+    });
+  }
+  if (els.btnLogout) {
+    els.btnLogout.addEventListener('click', handleLogout);
+  }
+  if (els.syncPanel) {
+    els.syncPanel.addEventListener('click', handleSyncPanelClick);
+  }
+}
+
 function bindEvents() {
   els.btnAdd.addEventListener('click', () => openFormDialog(null, 'idea', els.btnAdd));
 
@@ -3903,48 +4922,79 @@ function bindEvents() {
 function init() {
   populateSelects();
 
-  // v0.4: Fokus jadi tampilan default; preferensi terakhir diingat lintas reload.
-  // v0.5: SFX & Animasi Zine Hidup opt-in, default mati.
-  const preferences = loadPreferences();
-  state.view = preferences.view;
-  state.sfx = preferences.sfx;
-  state.motion = preferences.motion;
+  // v1.0: default Fokus, SFX & Animasi Zine Hidup opt-in (dimuat dari cloud).
+  state.view = 'focus';
+  state.sfx = false;
+  state.motion = false;
   state.page = 'studio';
   syncFxControls();
 
   bindEvents();
-
-  const loaded = loadContent();
-  state.items = loaded.items;
-  state.filters = { ...DEFAULT_FILTERS };
-  state.archiveFilters = { ...DEFAULT_ARCHIVE_FILTERS };
+  bindAuthEvents();
 
   els.issueDate.textContent = formatIssueDate(new Date());
   syncFilterControls();
   syncArchiveFilterControls();
   renderAll();
 
-  if (loaded.source === 'recovered') {
-    showToast(
-      'Data lokal rusak atau versinya tidak cocok. Studio dikembalikan ke contoh awal yang aman.',
-      'warning',
-      7500,
+  // Event `pageshow` dari bfcache (mis. kembali dari halaman OAuth) mereset
+  // status sibuk agar tombol koneksi tidak terkunci.
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      state.syncBusy = false;
+      state.authBusy = false;
+      if (state.appStarted) {
+        renderAll();
+      }
+    }
+  });
+
+  if (!isSupabaseConfigured || !supabase) {
+    showAuthGate();
+    setAuthConfigError(
+      'Konfigurasi cloud belum lengkap. Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY di environment Vercel (atau file .env lokal), lalu build ulang aplikasi.',
     );
-  } else if (loaded.source === 'migrated') {
-    showToast(
-      'Data lokal diperbarui ke format v0.4. Semua konten tetap aman.',
-      'info',
-      5600,
-    );
+    setAuthStatus('', 'info');
+    if (els.authSubmit) els.authSubmit.disabled = true;
+    if (els.authEmail) els.authEmail.disabled = true;
+    return;
   }
 
-  if (!loaded.saved) {
-    showToast(
-      'Penyimpanan lokal tidak tersedia. Perubahan hanya bertahan selama tab ini terbuka.',
+  const urlError = readAuthUrlError();
+  if (urlError) {
+    setAuthStatus(
+      `Tautan masuk tidak valid atau sudah kedaluwarsa: ${urlError}. Minta tautan baru di bawah.`,
       'error',
-      8000,
     );
+    stripAuthErrorFromUrl();
   }
+
+  supabase.auth.onAuthStateChange((event, session) => {
+    // Panggilan Supabase di dalam callback sinkron bisa mengunci client;
+    // jadwalkan ke task berikutnya.
+    setTimeout(() => handleSession(session), 0);
+  });
+
+  // Tautan PKCE yang gagal ditukar tetap menyisakan ?code=... di URL tanpa sesi.
+  setTimeout(() => {
+    if (state.user || state.appStarted) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('code')) {
+      params.delete('code');
+      const query = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+      );
+      setAuthStatus(
+        'Tautan masuk sudah kedaluwarsa atau pernah dipakai. Minta tautan baru di bawah.',
+        'error',
+      );
+    }
+  }, 4000);
 }
 
 init();

@@ -40,6 +40,8 @@ export const EVALUATION_MAX_LENGTH = 1000;
 export const REVENUE_NOTE_MAX_LENGTH = 200;
 export const MAX_METRIC_VALUE = 1000000000;
 export const MAX_REVENUE = 1000000000000;
+export const POST_URL_MAX_LENGTH = 500;
+export const SNAPSHOT_SOURCES = Object.freeze(['manual', 'import', 'auto']);
 
 export const METRIC_LABELS = Object.freeze({
   views: 'Views',
@@ -146,6 +148,24 @@ export function isValidRevenueValue(value) {
 }
 
 /**
+ * URL postingan opsional: kosong/null boleh; bila diisi wajib http(s) dan ≤ 500 karakter.
+ */
+export function isValidPostUrl(value) {
+  if (value === undefined || value === null || value === '') {
+    return true;
+  }
+  if (typeof value !== 'string' || value.length > POST_URL_MAX_LENGTH) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Memvalidasi satu snapshot metrik manual.
  *
  * @returns {{ valid: boolean, errors: Record<string, string> }}
@@ -171,6 +191,16 @@ export function validateMetricSnapshot(snapshot) {
   for (const key of ['views', 'likes', 'comments']) {
     if (!isValidMetricValue(snapshot[key])) {
       errors[key] = `${METRIC_LABELS[key]} harus bilangan bulat 0 sampai 1.000.000.000.`;
+    }
+  }
+
+  if (snapshot.source !== undefined && !SNAPSHOT_SOURCES.includes(snapshot.source)) {
+    errors.source = 'Sumber snapshot harus manual, import, atau auto.';
+  }
+
+  if (snapshot.fetchedAt !== undefined && snapshot.fetchedAt !== null) {
+    if (!isValidIsoTimestamp(snapshot.fetchedAt)) {
+      errors.fetchedAt = 'fetchedAt harus berupa timestamp ISO yang valid atau null.';
     }
   }
 
@@ -330,6 +360,14 @@ export function validateContentItem(item) {
       errors.revenueNote = 'Catatan pendapatan harus berupa teks.';
     } else if (item.revenueNote.length > REVENUE_NOTE_MAX_LENGTH) {
       errors.revenueNote = `Catatan pendapatan maksimal ${REVENUE_NOTE_MAX_LENGTH} karakter.`;
+    }
+  }
+
+  if (item.postUrl !== undefined && item.postUrl !== null) {
+    if (typeof item.postUrl !== 'string') {
+      errors.postUrl = 'URL postingan harus berupa teks.';
+    } else if (item.postUrl.trim() !== '' && !isValidPostUrl(item.postUrl.trim())) {
+      errors.postUrl = `URL postingan harus diawali http:// atau https:// dan maksimal ${POST_URL_MAX_LENGTH} karakter.`;
     }
   }
 

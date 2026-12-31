@@ -9,6 +9,11 @@
 - **FR-06 (Ringkasan Studio):** Menampilkan ringkasan jumlah konten per status dan jumlah tanggal yang mengalami penumpukan jadwal.
 - **FR-07 (Persistensi Lokal):** Menyimpan seluruh data konten ke `localStorage` dengan versi skema.
 - **FR-08 (Identitas Visual Zine):** Menampilkan pinggir zine dekoratif di layar sangat lebar, ikon *doodle* + stempel dinamis `AMAN`/`PADAT!` pada Ringkasan Studio, serta kolofon dengan kredit developer **Mun Studio** di footer.
+- **FR-09 (Tampilan Fokus & Papan Ringkas):** Default tampilan **Fokus** (satu kartu lebar per baris, lega, dua kolom di ≥ 900px) dan tombol **Papan** sebagai ikhtisar ringkas 5 kolom dengan scroll horizontal, maksimal 6 kartu per kolom + `+N lainnya`.
+- **FR-10 (Arsip Bulanan):** Memindahkan konten `published` ke Arsip (`archivedAt`), menampilkannya dalam sesi bulanan dengan pencarian/filter platform/format, detail, restore ke Studio (`published`), dan hapus dengan konfirmasi. Arsip tidak tampil di Studio, tidak dihitung di Ringkasan, dan tidak ikut *clash*.
+- **FR-11 (Saran Arsip):** Memberi tag "Siap diarsipkan" pada konten `published` bertanggal valid ≥ 30 hari lalu.
+- **FR-12 (Migrasi Skema v2):** Memigrasikan payload v1 valid secara non-destruktif (`archivedAt: null`), memulihkan data contoh v2 untuk payload rusak/tidak valid.
+- **FR-13 (Kembali ke Atas):** Menyediakan tombol statis sebelum footer dan tombol melayang yang tersembunyi saat footer terlihat.
 
 ## 2. Kebutuhan Non-Fungsional (NFR)
 - **NFR-01 (Gaya Visual *Neo-Brutalism* + *Zine Studio*):** Konsisten memakai *border* tegas, *hard shadow*, aksen warna status kontras, dan kombinasi tipografi *bold sans-serif* + *monospace*.
@@ -16,6 +21,7 @@
 - **NFR-03 (Responsivitas):** Nyaman digunakan di layar laptop maupun HP.
 - **NFR-04 (Tanpa Backend):** Berjalan penuh di browser secara lokal.
 - **NFR-05 (Kredit Developer):** Setiap web app yang di-generate wajib menampilkan kredit **"Dirancang & dibangun oleh MUN STUDIO"** di footer, terbaca di desktop maupun mobile.
+- **NFR-06 (Aksesibilitas & Kenyamanan):** Target sentuh tombol ≥ 44px, kontras teks memadai, skip link, fokus dialog kembali ke pemicu, dukungan `prefers-reduced-motion`, dan dekorasi tidak menutupi konten atau menambah *overflow* horizontal.
 
 ## 3. Struktur Folder Modular
 ```text
@@ -45,3 +51,11 @@
 ## 5. Acceptance Criteria Tambahan (v0.2)
 6. Pinggir zine hanya tampil pada layar ≥ 1700px, tidak menambah *overflow* horizontal di lebar 320–2560px, dan seluruh elemen dekoratif tersembunyi dari *accessibility tree*.
 7. Kartu Ringkasan Studio menampilkan ikon *doodle* dan stempel dinamis (`AMAN`/`PADAT!`), sedangkan footer selalu menampilkan kredit **"Dirancang & dibangun oleh MUN STUDIO"** di desktop maupun mobile.
+
+## 6. Acceptance Criteria Tambahan (v0.3)
+8. **Tampilan Fokus default** di semua ukuran layar; Papan tersedia sebagai tombol ikhtisar. Kartu Fokus maksimal 1000px, tidak ada *overflow* halaman di 320–2560px.
+9. **Papan ringkas** menampilkan kolom ≥ 274px dengan gap 18px dan `min-width: 1442px` yang di-scroll di dalam kontainer; kartu ringkas menyembunyikan *hook*, *checklist*, Edit, dan Hapus; tiap kolom dibatasi 6 kartu dengan `+N lainnya` yang akurat.
+10. **Arsip** hanya menerima item `published`; item arsip tidak tampil di Studio, tidak dihitung Ringkasan, dan tidak ikut *clash*; restore mengembalikan ke `published`; hapus meminta konfirmasi; sesi bulanan, pencarian, filter, dan ringkasan arsip akurat; saran "Siap diarsipkan" muncul hanya untuk `published` bertanggal valid ≥ 30 hari.
+11. **Skema v2 & migrasi:** payload v1 valid termigrasi non-destruktif dengan `archivedAt: null` dan toast info; payload rusak/versi asing/item invalid/`archivedAt` invalid tetap pulih ke 6 sampel v2.
+12. **Kembali ke atas:** tombol statis (`href="#top"`, ≥ 44px) tampil sebelum footer; tombol melayang muncul setelah scroll dan bersembunyi saat footer terlihat; kredit MUN STUDIO tetap terlihat di mobile.
+13. **Aksesibilitas & fallback:** `localStorage` tidak tersedia tetap berjalan di memori dengan pemberitahuan; `prefers-reduced-motion` dihormati; nol error console dan nol `NaN`.

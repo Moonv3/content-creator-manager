@@ -8,8 +8,8 @@
   <title>Studio Konten — Content Creator Manager</title>
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-  <a class="skip-link" href="#studio-board">Lewati ke daftar konten</a>
+<body id="top">
+  <a class="skip-link" href="#main-content">Lewati ke konten utama</a>
 
   <!-- Pinggir zine: dekorasi murni visual, hanya tampil di layar sangat lebar. -->
   <div class="zine-margins" aria-hidden="true">
@@ -92,7 +92,7 @@
             <span class="hero-title-top">STUDIO</span>
             <span class="hero-title-bottom"><span class="highlight">KONTEN</span></span>
           </h1>
-          <p class="hero-desc">Satu meja kerja buat ide mentah, skrip, produksi, sampai hari tayang. Semua rapi di browser kamu sendiri.</p>
+          <p class="hero-desc">Satu meja kerja buat ide mentah, skrip, produksi, sampai hari tayang. Arsipkan yang sudah selesai biar meja tetap lega — semua rapi di browser kamu sendiri.</p>
           <ul class="hero-meta" aria-label="Keunggulan aplikasi">
             <li>100% LOKAL</li>
             <li>CHECKLIST PRODUKSI</li>
@@ -113,7 +113,19 @@
       </div>
     </header>
 
-    <main id="main-content">
+    <main id="main-content" tabindex="-1">
+      <nav class="workspace-nav" aria-label="Ruang kerja">
+        <button type="button" class="workspace-tab" data-page="studio" aria-pressed="true">
+          <span class="workspace-tab-kicker">MEJA KERJA</span>
+          <span class="workspace-tab-label">Studio <span class="workspace-count" id="nav-studio-count">0</span></span>
+        </button>
+        <button type="button" class="workspace-tab" data-page="archive" aria-pressed="false">
+          <span class="workspace-tab-kicker">LEMARI EDISI</span>
+          <span class="workspace-tab-label">Arsip <span class="workspace-count" id="nav-archive-count">0</span></span>
+        </button>
+      </nav>
+
+      <div id="studio-view" class="workspace-panel">
       <section class="section summary-section" aria-labelledby="summary-title">
         <div class="section-heading">
           <span class="section-index" aria-hidden="true">01</span>
@@ -230,8 +242,8 @@
               <p class="result-count" id="result-count" role="status" aria-live="polite">Memuat konten…</p>
             </div>
             <div class="view-switch" role="group" aria-label="Mode tampilan">
-              <button type="button" class="view-btn" data-view="board" aria-pressed="true">Papan</button>
-              <button type="button" class="view-btn" data-view="list" aria-pressed="false">Daftar</button>
+              <button type="button" class="view-btn" data-view="board" aria-pressed="false">Papan</button>
+              <button type="button" class="view-btn" data-view="list" aria-pressed="true">Fokus</button>
             </div>
           </div>
 
@@ -271,13 +283,74 @@
       <section class="section board-section" id="studio-board" aria-label="Konten studio" tabindex="-1">
         <div id="content-area"></div>
       </section>
+      </div>
+
+      <section id="archive-view" class="section archive-section" aria-labelledby="archive-title" tabindex="-1" hidden>
+        <div class="section-heading">
+          <span class="section-index" aria-hidden="true">02</span>
+          <h2 id="archive-title">Arsip Edisi</h2>
+          <p class="section-note">Konten Published yang sudah selesai dipantau</p>
+        </div>
+
+        <div class="archive-ledger" aria-label="Statistik arsip">
+          <div class="archive-stat archive-stat-total">
+            <span class="archive-stat-label">Total arsip</span>
+            <strong id="archive-total-count">0</strong>
+            <span class="archive-stat-unit">konten tersimpan</span>
+          </div>
+          <div class="archive-stat archive-stat-sessions">
+            <span class="archive-stat-label">Sesi arsip</span>
+            <strong id="archive-session-count">0</strong>
+            <span class="archive-stat-unit">bulan edisi</span>
+          </div>
+          <p class="archive-ledger-note">Arsip tidak dihitung di Ringkasan Studio dan tidak ikut deteksi jadwal padat. Kembalikan ke Studio kapan saja kalau mau dievaluasi ulang.</p>
+        </div>
+
+        <div class="toolbar-card archive-toolbar">
+          <span class="panel-tag" aria-hidden="true">CARI DI ARSIP</span>
+          <div class="toolbar-top">
+            <div class="toolbar-title-wrap">
+              <h2>Lemari Arsip</h2>
+              <p class="result-count" id="archive-result-count" role="status" aria-live="polite">Belum ada arsip</p>
+            </div>
+          </div>
+
+          <form id="archive-filter-form" class="filter-grid archive-filter-grid" role="search" aria-label="Filter arsip">
+            <div class="field field-search">
+              <label for="archive-search">Cari di arsip</label>
+              <input id="archive-search" name="archiveSearch" type="search" placeholder="Judul, hook, atau catatan..." autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="archive-platform">Platform</label>
+              <select id="archive-platform" name="archivePlatform">
+                <option value="">Semua platform</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="archive-format">Format</label>
+              <select id="archive-format" name="archiveFormat">
+                <option value="">Semua format</option>
+              </select>
+            </div>
+            <button id="archive-reset" class="btn btn-reset" type="reset">Reset</button>
+          </form>
+        </div>
+
+        <div id="archive-content" class="archive-content"></div>
+      </section>
     </main>
+
+    <div class="backtop-row">
+      <a class="btn backtop-btn" id="back-to-top" href="#top">
+        <span aria-hidden="true">↑</span> Kembali ke atas
+      </a>
+    </div>
 
     <footer class="site-footer">
       <div class="footer-colophon">
         <p class="footer-brand"><strong>STUDIO KONTEN</strong> <span>— Content Creator Manager</span></p>
         <p class="footer-note">Dibuat lokal di browser. Tidak ada server, tidak ada akun.</p>
-        <p class="footer-edition">EDISI LOKAL // VOL. 0.2 // ZINE STUDIO</p>
+        <p class="footer-edition">EDISI LOKAL // VOL. 0.3 // ZINE STUDIO</p>
       </div>
       <div class="footer-credit">
         <span class="footer-credit-label">Dirancang &amp; dibangun oleh</span>
@@ -290,6 +363,10 @@
       </div>
     </footer>
   </div>
+
+  <a class="floating-top" id="floating-top" href="#top" aria-label="Kembali ke atas" title="Kembali ke atas" hidden>
+    <span aria-hidden="true">↑</span>
+  </a>
 
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 
@@ -387,6 +464,7 @@
       <div class="modal-body" id="detail-body"></div>
       <footer class="modal-actions">
         <button type="button" class="btn" data-close-dialog>Tutup</button>
+        <button type="button" class="btn" id="detail-archive-btn" hidden>Arsipkan</button>
         <button type="button" class="btn btn-ink" id="detail-edit-btn">Edit Konten</button>
       </footer>
     </div>

@@ -7,3 +7,6 @@
 5. Pertahankan gaya visual *Neo-Brutalism* + *Zine Studio* (*border* hitam tegas, *hard shadow*, warna status kontras, tipografi *bold sans* + *monospace*).
 6. Perbarui `PROGRESS.md` setiap kali satu fase selesai.
 7. Setiap web app yang di-generate wajib menampilkan kredit **"Dirancang & dibangun oleh Mun Studio"** di footer dan tetap terlihat di mobile.
+8. Hanya item `published` yang boleh diarsipkan; item arsip tidak boleh tampil di Studio, tidak dihitung Ringkasan Studio, dan tidak ikut deteksi *clash*. Restore mengembalikan item ke status `published` dengan `archivedAt: null`.
+9. Setiap perubahan bentuk data wajib menaikkan `SCHEMA_VERSION`, menyediakan migrasi non-destruktif dari versi sebelumnya, dan mempertahankan pemulihan aman ke data contoh untuk payload rusak/tidak valid.
+10. Tombol/floating control tidak boleh menutupi kredit footer; hormati `prefers-reduced-motion` dan pastikan target sentuh ≥ 44px.

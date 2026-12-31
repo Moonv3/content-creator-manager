@@ -210,6 +210,14 @@ export function validateContentItem(item) {
     errors.createdAt = 'createdAt harus berupa timestamp ISO yang valid.';
   }
 
+  if (item.archivedAt !== undefined && item.archivedAt !== null) {
+    if (!isValidIsoTimestamp(item.archivedAt)) {
+      errors.archivedAt = 'archivedAt harus berupa timestamp ISO yang valid atau null.';
+    } else if (item.status !== 'published') {
+      errors.archivedAt = 'Hanya konten Published yang dapat diarsipkan.';
+    }
+  }
+
   return {
     valid: Object.keys(errors).length === 0,
     errors,

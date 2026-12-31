@@ -11,13 +11,15 @@
 - [x] **Fase 3 — UI *Neo-Brutalism* + *Zine Studio* (`index.html`, `styles.css`, `src/app.js`):** Header ringkasan studio, filter & pencarian, *pipeline board*/daftar kartu, form CRUD, serta *checklist* interaktif.
 - [x] **Fase 4 — Uji Edge Case & Polish:** Uji *checklist* kosong, pindah status tanpa tanggal, jadwal bentrok di hari sama, `localStorage` korup, dan rapikan tampilan responsif.
 - [x] **Fase 5 — Pinggir Zine, Ringkasan Playful & Kredit Mun Studio (v0.2):** Tambah kolase dekoratif di *gutter* layar lebar, ikon *doodle* + stempel dinamis pada Ringkasan Studio, kolofon dengan kredit **Mun Studio**, dokumentasi v0.2, dan verifikasi regresi.
+- [x] **Fase 6 — Ruang Napas & Arsip (v0.3):** Tampilan **Fokus** default + **Papan** ringkas (maks. 6 kartu/kolom), halaman **Arsip** dengan sesi bulanan, saran arsip ≥ 30 hari, restore/hapus arsip, tombol kembali ke atas statis + melayang, skema data v2 + migrasi non-destruktif v1 → v2, dokumentasi v0.3, dan verifikasi.
 
 ## Fase Aktif
-- **Selesai** — seluruh fase (0–5) selesai dan tervalidasi.
+- **Selesai** — seluruh fase (0–6) selesai dan tervalidasi.
 
 ## Rilis & Backup
 - `v0.1` — baseline Fase 0–4 (commit `2153d43`), di-*tag* dan di-*push* ke GitHub (`Moonv3/content-creator-manager`) sebagai backup sebelum perubahan v0.2.
 - `v0.2` — Fase 5 (pinggir zine, ringkasan playful, kredit Mun Studio), di-*tag* dan di-*push* setelah verifikasi.
+- `v0.3` — Fase 6 (Fokus & Papan ringkas, Arsip bulanan, kembali ke atas, skema v2), di-*tag* dan di-*push* setelah verifikasi.
 
 ## Catatan Verifikasi Fase 4
 - Edge case lolos: *checklist* kosong `0/0 · 0%` tanpa `NaN`, status `ready`/`published` tanpa `targetDate` ditolak (form maupun tombol "Lanjut ke …"), *clash* hanya menghitung status aktif dengan tanggal valid, `localStorage` korup/versi salah/item invalid pulih ke data contoh dan memperbaiki storage.
@@ -33,3 +35,10 @@
 - Matriks responsif 13 ukuran (320–2560px) lolos: tanpa *overflow*, ringkasan tidak terpotong, dialog form & detail muat, footer *fit*.
 - Regresi fungsional lolos: CRUD, *checklist* kosong `0/0 · 0%`, status `ready` tanpa tanggal ditolak, filter/pencarian/*clash*, persistensi setelah reload, `localStorage` korup pulih, `prefers-reduced-motion`, keyboard `Esc` + klik *backdrop*.
 - Total 111/111 cek browser (Chrome headless CDP) lolos; tidak ada error console/*uncaught*. Verifikasi memakai salinan tes sementara di folder temp.
+
+## Catatan Verifikasi Fase 6 (v0.3)
+- **Fungsional inti (135/135 cek):** default Fokus, Papan ringkas, batas 6 kartu + `+N lainnya`, arsip hanya untuk `published`, item arsip keluar dari Studio/Ringkasan/*clash*, restore ke `published`, hapus arsip dengan konfirmasi, sesi bulanan Desember/Agustus/Juli 2026, pencarian + filter arsip, saran "Siap diarsipkan" (≥ 30 hari), migrasi v1 → v2 non-destruktif (`archivedAt: null`, toast info), dan pemulihan aman untuk payload rusak/versi asing/item invalid/`archivedAt` invalid atau melekat pada non-`published`.
+- **UI & responsif (585/585 cek):** matriks 26 lebar (320–2560px) untuk Fokus, Papan, dan Arsip tanpa *overflow* halaman; ringkasan 1/2/3/6 kolom sesuai breakpoint; kolom Papan ≥ 274px, gap 18px, `min-width: 1442px`, scroll horizontal internal + petunjuk geser; kartu Fokus 2 kolom di ≥ 900px dan menumpuk di bawahnya; target sentuh tab & tombol kembali ke atas ≥ 44px; footer + kredit **MUN STUDIO** terlihat dan berada di dalam viewport di semua lebar; tombol melayang tersembunyi di puncak dan saat footer terlihat; pinggir zine tetap tidak menutupi konten.
+- **Aksesibilitas:** kontras teks elemen baru (tab, tag arsip/saran, kartu arsip, tombol) lolos ambang; satu `h1`; `lang="id"`; skip link ke `#main-content`; dialog detail arsip modal + `Esc` menutup dan mengembalikan fokus ke tombol pemicu; `prefers-reduced-motion` mematikan scroll halus dan transisi.
+- **Fallback:** `localStorage` diblokir tetap menjalankan 6 data contoh di memori dengan toast peringatan; aksi arsip tetap bekerja di memori dengan toast gagal simpan.
+- **Regresi & kualitas:** seluruh teks lama v0.1–v0.2 dipertahankan; nol `NaN` dan nol karakter rusak (`U+FFFD`); nol error console/*uncaught*; screenshot Fokus/Papan/Arsip/detail/konfirmasi/footer diperiksa di desktop (1440–2560px) dan mobile (320–768px).

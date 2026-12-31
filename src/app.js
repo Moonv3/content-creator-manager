@@ -8,11 +8,16 @@ import {
   validateStatusChange,
 } from './validator.js';
 import {
+  ARCHIVE_SUGGEST_AFTER_DAYS,
   getProgress,
   getClashMap,
   isClashing,
+  isArchivedItem,
+  splitItemsByArchive,
   getFilteredItems,
+  getFilteredArchiveItems,
   getStudioSummary,
+  shouldSuggestArchive,
 } from './content-engine.js';
 import { loadContent, saveContent } from './storage.js';
 
@@ -40,16 +45,26 @@ const DEFAULT_FILTERS = Object.freeze({
   clashOnly: false,
 });
 
+const DEFAULT_ARCHIVE_FILTERS = Object.freeze({
+  search: '',
+  platform: '',
+  format: '',
+});
+
+const COLUMN_PREVIEW_LIMIT = 6;
 const MAX_CHECKLIST_LABEL = 120;
 
 const DAYS_SHORT = ['MIN', 'SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB'];
 const MONTHS_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES'];
 const MONTHS_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const MONTHS_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
 const state = {
   items: [],
   filters: { ...DEFAULT_FILTERS },
-  view: 'board',
+  archiveFilters: { ...DEFAULT_ARCHIVE_FILTERS },
+  page: 'studio',
+  view: 'list',
   expanded: new Set(),
   editingId: null,
   detailId: null,
@@ -64,6 +79,12 @@ function byId(id) {
 
 const els = {
   issueDate: byId('issue-date'),
+  mainContent: byId('main-content'),
+  workspaceTabs: Array.from(document.querySelectorAll('.workspace-tab')),
+  navStudioCount: byId('nav-studio-count'),
+  navArchiveCount: byId('nav-archive-count'),
+  studioView: byId('studio-view'),
+  archiveView: byId('archive-view'),
   summaryGrid: byId('summary-grid'),
   resultCount: byId('result-count'),
   contentArea: byId('content-area'),
@@ -78,6 +99,20 @@ const els = {
   viewButtons: Array.from(document.querySelectorAll('.view-btn')),
   btnAdd: byId('btn-add-content'),
   toastRegion: byId('toast-region'),
+
+  archiveTotalCount: byId('archive-total-count'),
+  archiveSessionCount: byId('archive-session-count'),
+  archiveResultCount: byId('archive-result-count'),
+  archiveContent: byId('archive-content'),
+  archiveFilterForm: byId('archive-filter-form'),
+  archiveSearch: byId('archive-search'),
+  archivePlatform: byId('archive-platform'),
+  archiveFormat: byId('archive-format'),
+  archiveReset: byId('archive-reset'),
+
+  backToTop: byId('back-to-top'),
+  floatingTop: byId('floating-top'),
+  siteFooter: document.querySelector('.site-footer'),
 
   contentDialog: byId('content-dialog'),
   contentDialogKicker: byId('content-dialog-kicker'),
@@ -106,8 +141,10 @@ const els = {
   detailDialog: byId('detail-dialog'),
   detailBody: byId('detail-body'),
   detailEditBtn: byId('detail-edit-btn'),
+  detailArchiveBtn: byId('detail-archive-btn'),
 
   confirmDialog: byId('confirm-dialog'),
+  confirmDesc: byId('confirm-dialog-desc'),
   confirmItemTitle: byId('confirm-item-title'),
   confirmDeleteBtn: byId('confirm-delete-btn'),
 };
@@ -211,6 +248,29 @@ function formatCreatedAt(isoTimestamp) {
   return `${pad2(date.getDate())} ${MONTHS_TITLE[date.getMonth()]} ${date.getFullYear()}, ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
+function formatArchiveDate(isoTimestamp) {
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) {
+    return '-';
+  }
+
+  return `${pad2(date.getDate())} ${MONTHS_TITLE[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+function getArchiveSession(isoTimestamp) {
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) {
+    return { key: 'unknown', label: 'Sesi Arsip // Tanpa Tanggal' };
+  }
+
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  return {
+    key: `${year}-${pad2(month + 1)}`,
+    label: `Sesi Arsip // ${MONTHS_FULL[month]} ${year}`,
+  };
+}
+
 function showToast(message, type = 'info', duration = 4800) {
   const toast = el(
     'div',
@@ -281,6 +341,31 @@ function resetFilters({ focusSearch = true } = {}) {
   }
 }
 
+function hasActiveArchiveFilters() {
+  return Boolean(
+    state.archiveFilters.platform ||
+      state.archiveFilters.format ||
+      state.archiveFilters.search.trim(),
+  );
+}
+
+function syncArchiveFilterControls() {
+  els.archiveSearch.value = state.archiveFilters.search;
+  els.archivePlatform.value = state.archiveFilters.platform;
+  els.archiveFormat.value = state.archiveFilters.format;
+  els.archiveReset.disabled = !hasActiveArchiveFilters();
+}
+
+function resetArchiveFilters({ focusSearch = true } = {}) {
+  state.archiveFilters = { ...DEFAULT_ARCHIVE_FILTERS };
+  syncArchiveFilterControls();
+  renderArchive();
+
+  if (focusSearch) {
+    els.archiveSearch.focus();
+  }
+}
+
 function populateSelects() {
   for (const status of STATUSES) {
     els.filterStatus.append(new Option(STATUS_LABELS[status], status));
@@ -290,11 +375,13 @@ function populateSelects() {
   for (const platform of PLATFORMS) {
     els.filterPlatform.append(new Option(platform, platform));
     els.fieldPlatform.append(new Option(platform, platform));
+    els.archivePlatform.append(new Option(platform, platform));
   }
 
   for (const format of FORMATS) {
     els.filterFormat.append(new Option(format, format));
     els.fieldFormat.append(new Option(format, format));
+    els.archiveFormat.append(new Option(format, format));
   }
 }
 
@@ -462,11 +549,13 @@ function buildChecklistPanel(item) {
   return panel;
 }
 
-function buildCard(item, clashMap) {
+function buildCard(item, clashMap, variant = 'focus') {
+  const compact = variant === 'board';
   const progress = getProgress(item.checklist);
   const clashCount = isClashing(item, clashMap) ? clashMap[item.targetDate] : 0;
   const isExpanded = state.expanded.has(item.id);
   const hasDate = isValidDateString(item.targetDate);
+  const archiveSuggested = shouldSuggestArchive(item);
 
   const top = el('div', { class: 'card-top' });
   top.append(
@@ -483,6 +572,19 @@ function buildCard(item, clashMap) {
           title: `${clashCount} konten aktif dijadwalkan di tanggal yang sama`,
         },
         `PADAT! ${clashCount}`,
+      ),
+    );
+  }
+
+  if (archiveSuggested) {
+    top.append(
+      el(
+        'span',
+        {
+          class: 'tag tag-archive-suggest',
+          title: `Sudah ${ARCHIVE_SUGGEST_AFTER_DAYS}+ hari sejak tanggal tayang — siap dievaluasi lalu diarsipkan.`,
+        },
+        'Siap diarsipkan',
       ),
     );
   }
@@ -516,7 +618,7 @@ function buildCard(item, clashMap) {
 
   const children = [top, titleButton, metaLine];
 
-  if (typeof item.hook === 'string' && item.hook.trim() !== '') {
+  if (!compact && typeof item.hook === 'string' && item.hook.trim() !== '') {
     children.push(el('p', { class: 'card-hook' }, `“${item.hook}”`));
   }
 
@@ -534,23 +636,25 @@ function buildCard(item, clashMap) {
     ),
   );
 
-  children.push(
-    el(
-      'button',
-      {
-        type: 'button',
-        class: 'checklist-toggle',
-        dataset: { action: 'toggle-checklist', id: item.id },
-        'aria-expanded': isExpanded ? 'true' : 'false',
-        'aria-controls': `checklist-${domSafeId(item.id)}`,
-      },
-      el('span', {}, isExpanded ? 'Tutup checklist' : 'Checklist produksi'),
-      el('span', { 'aria-hidden': 'true' }, isExpanded ? '▴' : '▾'),
-    ),
-  );
+  if (!compact) {
+    children.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'checklist-toggle',
+          dataset: { action: 'toggle-checklist', id: item.id },
+          'aria-expanded': isExpanded ? 'true' : 'false',
+          'aria-controls': `checklist-${domSafeId(item.id)}`,
+        },
+        el('span', {}, isExpanded ? 'Tutup checklist' : 'Checklist produksi'),
+        el('span', { 'aria-hidden': 'true' }, isExpanded ? '▴' : '▾'),
+      ),
+    );
 
-  if (isExpanded) {
-    children.push(buildChecklistPanel(item));
+    if (isExpanded) {
+      children.push(buildChecklistPanel(item));
+    }
   }
 
   const nextStatus = STATUSES[STATUSES.indexOf(item.status) + 1] || null;
@@ -571,33 +675,57 @@ function buildCard(item, clashMap) {
     );
   }
 
+  if (item.status === 'published') {
+    actions.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-archive',
+          dataset: { action: 'archive', id: item.id },
+          'aria-label': `Arsipkan konten: ${item.title}`,
+          title: 'Pindahkan ke Arsip',
+        },
+        'Arsipkan',
+      ),
+    );
+  }
+
   actions.append(
     el(
       'button',
       { type: 'button', class: 'btn btn-small', dataset: { action: 'detail', id: item.id } },
       'Detail',
     ),
-    el(
-      'button',
-      { type: 'button', class: 'btn btn-small', dataset: { action: 'edit', id: item.id } },
-      'Edit',
-    ),
-    el(
-      'button',
-      {
-        type: 'button',
-        class: 'btn btn-small btn-danger',
-        dataset: { action: 'delete', id: item.id },
-      },
-      'Hapus',
-    ),
   );
+
+  if (!compact) {
+    actions.append(
+      el(
+        'button',
+        { type: 'button', class: 'btn btn-small', dataset: { action: 'edit', id: item.id } },
+        'Edit',
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-danger',
+          dataset: { action: 'delete', id: item.id },
+        },
+        'Hapus',
+      ),
+    );
+  }
 
   children.push(actions);
 
   return el(
     'article',
-    { class: `content-card status-${item.status}`, dataset: { id: item.id } },
+    {
+      class: `content-card ${compact ? 'card-compact' : 'card-focus'} status-${item.status}`,
+      dataset: { id: item.id, variant },
+    },
     children,
   );
 }
@@ -620,8 +748,29 @@ function buildBoard(visibleItems, clashMap, isFiltering) {
         ),
       );
     } else {
-      for (const item of columnItems) {
-        body.append(buildCard(item, clashMap));
+      const showAll = state.filters.status === status;
+      const shownItems = showAll
+        ? columnItems
+        : columnItems.slice(0, COLUMN_PREVIEW_LIMIT);
+
+      for (const item of shownItems) {
+        body.append(buildCard(item, clashMap, 'board'));
+      }
+
+      if (shownItems.length < columnItems.length) {
+        const remaining = columnItems.length - shownItems.length;
+        body.append(
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'column-more',
+              dataset: { action: 'show-all-column', status },
+              'aria-label': `Tampilkan ${remaining} konten ${STATUS_LABELS[status]} lainnya`,
+            },
+            `+${remaining} lainnya`,
+          ),
+        );
       }
     }
 
@@ -684,12 +833,37 @@ function buildBoard(visibleItems, clashMap, isFiltering) {
   return [hint, el('div', { class: 'board-scroll' }, board)];
 }
 
+function updateBoardHint() {
+  const scroll = els.contentArea.querySelector('.board-scroll');
+  const hint = els.contentArea.querySelector('.board-swipe-hint');
+  if (!scroll || !hint) {
+    return;
+  }
+
+  hint.hidden = scroll.scrollWidth <= scroll.clientWidth + 1;
+}
+
+function renderWorkspace() {
+  const { active, archived } = splitItemsByArchive(state.items);
+  els.navStudioCount.textContent = String(active.length);
+  els.navArchiveCount.textContent = String(archived.length);
+
+  const onArchive = state.page === 'archive';
+  els.studioView.hidden = onArchive;
+  els.archiveView.hidden = !onArchive;
+
+  for (const tab of els.workspaceTabs) {
+    tab.setAttribute('aria-pressed', tab.dataset.page === state.page ? 'true' : 'false');
+  }
+}
+
 function renderContent() {
   const previousBoard = els.contentArea.querySelector('.board-scroll');
   const previousScrollLeft = previousBoard ? previousBoard.scrollLeft : 0;
 
-  const total = state.items.length;
-  const visibleItems = getFilteredItems(state.items, state.filters);
+  const { active: activeItems } = splitItemsByArchive(state.items);
+  const total = activeItems.length;
+  const visibleItems = getFilteredItems(activeItems, state.filters);
   const filtering = hasActiveFilters();
 
   if (total === 0) {
@@ -710,31 +884,261 @@ function renderContent() {
     return;
   }
 
-  const clashMap = getClashMap(state.items);
+  const clashMap = getClashMap(activeItems);
 
   if (state.view === 'board') {
     const nodes = buildBoard(visibleItems, clashMap, filtering);
     els.contentArea.replaceChildren(...nodes);
+    const nextBoard = els.contentArea.querySelector('.board-scroll');
+    if (nextBoard && previousBoard) {
+      nextBoard.scrollLeft = previousScrollLeft;
+    }
+    updateBoardHint();
   } else {
     const list = el(
       'div',
       { class: 'content-list' },
-      visibleItems.map((item) => buildCard(item, clashMap)),
+      visibleItems.map((item) => buildCard(item, clashMap, 'focus')),
     );
     els.contentArea.replaceChildren(list);
   }
+}
 
-  const nextBoard = els.contentArea.querySelector('.board-scroll');
-  if (nextBoard && previousBoard) {
-    nextBoard.scrollLeft = previousScrollLeft;
+function buildArchiveEmpty({ filtered }) {
+  const sticker = filtered
+    ? 'Lemari arsip // filter terlalu ketat'
+    : 'Lemari arsip // masih rapi kosong';
+  const title = filtered ? 'Tidak ada arsip yang cocok.' : 'Arsip masih kosong.';
+  const copy = filtered
+    ? 'Coba longgarkan pencarian atau filter platform/format di atas.'
+    : 'Konten Published yang sudah selesai dipantau bisa dipindahkan ke sini supaya Papan Studio tetap lega.';
+
+  const actions = el('div', { class: 'empty-actions' });
+
+  if (filtered) {
+    actions.append(
+      el(
+        'button',
+        { type: 'button', class: 'btn', dataset: { action: 'archive-empty-reset' } },
+        'Reset Filter Arsip',
+      ),
+    );
+  } else {
+    actions.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ink',
+          dataset: { action: 'archive-empty-published' },
+        },
+        'Lihat Konten Published',
+      ),
+    );
   }
+
+  return el(
+    'div',
+    { class: `empty-state archive-empty${filtered ? ' is-filtered' : ''}` },
+    el('span', { class: 'empty-sticker' }, sticker),
+    el('h3', { class: 'empty-title' }, title),
+    el('p', { class: 'empty-copy' }, copy),
+    actions,
+  );
+}
+
+function buildArchiveCard(item) {
+  const progress = getProgress(item.checklist);
+  const hasDate = isValidDateString(item.targetDate);
+
+  const top = el(
+    'div',
+    { class: 'card-top archive-card-top' },
+    el('span', { class: 'tag tag-platform' }, item.platform),
+    el('span', { class: 'tag' }, item.format),
+    el('span', { class: 'tag tag-archived' }, 'Arsip'),
+  );
+
+  const titleButton = el(
+    'button',
+    {
+      type: 'button',
+      class: 'card-title archive-title',
+      dataset: { action: 'detail', id: item.id },
+      'aria-label': `Lihat detail: ${item.title}`,
+    },
+    item.title,
+  );
+
+  const meta = el(
+    'div',
+    { class: 'archive-meta' },
+    el(
+      'span',
+      { class: 'archive-meta-item' },
+      el('strong', {}, 'Terbit'),
+      ` ${hasDate ? formatLongDate(item.targetDate) : '-'}`,
+    ),
+    el(
+      'span',
+      { class: 'archive-meta-item' },
+      el('strong', {}, 'Diarsipkan'),
+      ` ${formatArchiveDate(item.archivedAt)}`,
+    ),
+    el(
+      'span',
+      { class: 'archive-meta-item' },
+      el('strong', {}, 'Checklist'),
+      ` ${progress.doneCount}/${progress.totalCount} · ${progress.percent}%`,
+    ),
+  );
+
+  const children = [top, titleButton, meta];
+
+  if (typeof item.hook === 'string' && item.hook.trim() !== '') {
+    children.push(el('p', { class: 'archive-hook' }, `“${item.hook}”`));
+  }
+
+  children.push(
+    el(
+      'div',
+      { class: 'archive-actions' },
+      el(
+        'button',
+        { type: 'button', class: 'btn btn-small', dataset: { action: 'detail', id: item.id } },
+        'Detail',
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-ink',
+          dataset: { action: 'restore', id: item.id },
+          'aria-label': `Kembalikan ke Studio: ${item.title}`,
+        },
+        'Kembalikan ke Studio',
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-danger',
+          dataset: { action: 'delete', id: item.id },
+          'aria-label': `Hapus dari arsip: ${item.title}`,
+        },
+        'Hapus',
+      ),
+    ),
+  );
+
+  return el('article', { class: 'archive-card', dataset: { id: item.id } }, children);
+}
+
+function buildArchiveSessions(archivedItems) {
+  const groups = new Map();
+
+  for (const item of archivedItems) {
+    const session = getArchiveSession(item.archivedAt);
+    if (!groups.has(session.key)) {
+      groups.set(session.key, { key: session.key, label: session.label, items: [] });
+    }
+    groups.get(session.key).items.push(item);
+  }
+
+  const container = el('div', { class: 'archive-sessions' });
+
+  for (const group of groups.values()) {
+    const headingId = `archive-session-${domSafeId(group.key)}`;
+    container.append(
+      el(
+        'section',
+        { class: 'archive-session', 'aria-labelledby': headingId },
+        el(
+          'header',
+          { class: 'archive-session-head' },
+          el(
+            'div',
+            { class: 'archive-session-heading' },
+            el('span', { class: 'archive-session-kicker' }, 'LEMARI EDISI'),
+            el('h3', { class: 'archive-session-title', id: headingId }, group.label),
+          ),
+          el(
+            'span',
+            { class: 'archive-session-count' },
+            `${group.items.length} konten`,
+          ),
+        ),
+        el(
+          'div',
+          { class: 'archive-session-list' },
+          group.items.map((item) => buildArchiveCard(item)),
+        ),
+      ),
+    );
+  }
+
+  return container;
+}
+
+function renderArchive() {
+  const { archived } = splitItemsByArchive(state.items);
+  const filtered = getFilteredArchiveItems(state.items, state.archiveFilters);
+  const filtering = hasActiveArchiveFilters();
+  const sessionCount = new Set(
+    archived.map((item) => getArchiveSession(item.archivedAt).key),
+  ).size;
+
+  els.archiveTotalCount.textContent = String(archived.length);
+  els.archiveSessionCount.textContent = String(sessionCount);
+  els.archiveReset.disabled = !filtering;
+
+  if (archived.length === 0) {
+    els.archiveResultCount.textContent = 'Belum ada arsip';
+    els.archiveContent.replaceChildren(buildArchiveEmpty({ filtered: false }));
+    return;
+  }
+
+  els.archiveResultCount.textContent = filtering
+    ? `Menampilkan ${filtered.length} dari ${archived.length} arsip`
+    : `${archived.length} arsip tersimpan`;
+
+  if (filtered.length === 0) {
+    els.archiveContent.replaceChildren(buildArchiveEmpty({ filtered: true }));
+    return;
+  }
+
+  els.archiveContent.replaceChildren(buildArchiveSessions(filtered));
+}
+
+function updateFloatingTop() {
+  if (!els.floatingTop || !els.siteFooter) {
+    return;
+  }
+
+  const footerRect = els.siteFooter.getBoundingClientRect();
+  const footerInView = footerRect.top < window.innerHeight - 4 && footerRect.bottom > 0;
+  const show = window.scrollY > 640 && !footerInView;
+  els.floatingTop.hidden = !show;
 }
 
 function renderAll() {
+  renderWorkspace();
   renderSummary();
   renderViewSwitch();
   renderContent();
+  renderArchive();
   updateFilterUi();
+  updateFloatingTop();
+}
+
+function setWorkspacePage(page) {
+  const nextPage = page === 'archive' ? 'archive' : 'studio';
+  if (state.page === nextPage) {
+    return;
+  }
+
+  state.page = nextPage;
+  renderAll();
 }
 
 /* --------------------------------------------------------------- toasts */
@@ -781,6 +1185,23 @@ function closeDialog(dialog) {
   // Event `close` native berjalan asinkron; sinkronkan kelas body langsung
   // supaya scroll halaman tidak terkunci lebih lama dari seharusnya.
   syncBodyModalState();
+}
+
+/**
+ * Mengembalikan fokus ke pemicu dialog saat dialog ditutup lewat Esc, tombol
+ * tutup, atau backdrop. Tidak dilakukan bila alur lain sudah memindahkan fokus
+ * (mis. simpan konten, arsipkan, atau lanjut ke dialog Edit).
+ */
+function restoreDialogFocus(dialog) {
+  const target = dialog._returnFocus;
+  dialog._returnFocus = null;
+
+  const active = document.activeElement;
+  const focusIsIdle = !active || active === document.body || active === document.documentElement;
+
+  if (focusIsIdle && target instanceof HTMLElement && target.isConnected) {
+    target.focus({ preventScroll: true });
+  }
 }
 
 function clearFieldError(name) {
@@ -858,6 +1279,11 @@ function openFormDialog(itemId = null, presetStatus = null, opener = null) {
   if (itemId && !existing) {
     showToast('Konten yang mau diedit tidak ditemukan.', 'error');
     renderAll();
+    return;
+  }
+
+  if (existing && isArchivedItem(existing)) {
+    showToast('Konten arsip harus dikembalikan ke Studio dulu sebelum diedit.', 'error');
     return;
   }
 
@@ -941,6 +1367,7 @@ function handleFormSubmit(event) {
     checklist: existing ? existing.checklist.map((step) => ({ ...step })) : [],
     notes: els.fieldNotes.value.trim(),
     createdAt: existing ? existing.createdAt : new Date().toISOString(),
+    archivedAt: existing ? existing.archivedAt ?? null : null,
   };
 
   const validation = validateContentItem(candidate);
@@ -982,6 +1409,8 @@ function renderDetailSection(label, text, isEmpty) {
 }
 
 function renderDetailBody(item) {
+  const archived = isArchivedItem(item);
+  const archiveSuggested = shouldSuggestArchive(item);
   const clashMap = getClashMap(state.items);
   const clashCount = isClashing(item, clashMap) ? clashMap[item.targetDate] : 0;
   const progress = getProgress(item.checklist);
@@ -994,6 +1423,9 @@ function renderDetailBody(item) {
     el('span', { class: 'tag' }, item.format),
     el('span', { class: `tag tag-status status-${item.status}` }, STATUS_LABELS[item.status]),
   );
+  if (archived) {
+    top.append(el('span', { class: 'tag tag-archived' }, 'Arsip'));
+  }
   if (clashCount >= 2) {
     top.append(el('span', { class: 'tag tag-clash' }, `PADAT! ${clashCount}`));
   }
@@ -1001,7 +1433,15 @@ function renderDetailBody(item) {
 
   nodes.push(el('h3', { class: 'detail-title' }, item.title));
 
-  if (clashCount >= 2) {
+  if (archived) {
+    nodes.push(
+      el(
+        'p',
+        { class: 'detail-archive-banner' },
+        `Diarsipkan pada ${formatArchiveDate(item.archivedAt)}. Konten arsip tidak dihitung di Ringkasan Studio maupun detektor jadwal padat.`,
+      ),
+    );
+  } else if (clashCount >= 2) {
     nodes.push(
       el(
         'p',
@@ -1011,28 +1451,47 @@ function renderDetailBody(item) {
     );
   }
 
-  nodes.push(
-    el(
-      'dl',
-      { class: 'detail-meta' },
+  if (!archived && archiveSuggested) {
+    nodes.push(
       el(
-        'div',
-        { class: 'detail-meta-item' },
-        el('dt', { class: 'detail-meta-label' }, 'Tanggal target'),
-        el(
-          'dd',
-          { class: 'detail-meta-value' },
-          hasDate ? formatLongDate(item.targetDate) : 'Belum dijadwalkan',
-        ),
+        'p',
+        { class: 'detail-archive-suggest' },
+        `Sudah ${ARCHIVE_SUGGEST_AFTER_DAYS}+ hari sejak tanggal tayang. Saatnya evaluasi, lalu arsipkan kalau sudah selesai dipantau.`,
       ),
+    );
+  }
+
+  const metaItems = [
+    el(
+      'div',
+      { class: 'detail-meta-item' },
+      el('dt', { class: 'detail-meta-label' }, 'Tanggal target'),
       el(
-        'div',
-        { class: 'detail-meta-item' },
-        el('dt', { class: 'detail-meta-label' }, 'Dibuat'),
-        el('dd', { class: 'detail-meta-value' }, formatCreatedAt(item.createdAt)),
+        'dd',
+        { class: 'detail-meta-value' },
+        hasDate ? formatLongDate(item.targetDate) : 'Belum dijadwalkan',
       ),
     ),
-  );
+    el(
+      'div',
+      { class: 'detail-meta-item' },
+      el('dt', { class: 'detail-meta-label' }, 'Dibuat'),
+      el('dd', { class: 'detail-meta-value' }, formatCreatedAt(item.createdAt)),
+    ),
+  ];
+
+  if (archived) {
+    metaItems.push(
+      el(
+        'div',
+        { class: 'detail-meta-item' },
+        el('dt', { class: 'detail-meta-label' }, 'Diarsipkan'),
+        el('dd', { class: 'detail-meta-value' }, formatCreatedAt(item.archivedAt)),
+      ),
+    );
+  }
+
+  nodes.push(el('dl', { class: 'detail-meta' }, metaItems));
 
   const hook = typeof item.hook === 'string' ? item.hook : '';
   const audience = typeof item.audience === 'string' ? item.audience : '';
@@ -1087,13 +1546,29 @@ function renderDetailBody(item) {
       el(
         'p',
         { class: 'detail-checklist-note' },
-        'Centang, tambah, atau hapus langkah lewat tombol Checklist di kartu konten.',
+        archived
+          ? 'Checklist produksi terkunci di arsip. Kembalikan ke Studio untuk mengubahnya.'
+          : 'Centang, tambah, atau hapus langkah lewat tombol Checklist di kartu konten.',
       ),
     ),
   );
 
   els.detailBody.replaceChildren(...nodes);
   els.detailBody.scrollTop = 0;
+}
+
+function configureDetailActions(item) {
+  const archived = isArchivedItem(item);
+  els.detailEditBtn.hidden = archived;
+  els.detailArchiveBtn.hidden = !(archived || item.status === 'published');
+
+  if (archived) {
+    els.detailArchiveBtn.textContent = 'Kembalikan ke Studio';
+    els.detailArchiveBtn.className = 'btn btn-ink';
+  } else {
+    els.detailArchiveBtn.textContent = 'Arsipkan';
+    els.detailArchiveBtn.className = 'btn';
+  }
 }
 
 function openDetailDialog(itemId, opener = null) {
@@ -1106,6 +1581,7 @@ function openDetailDialog(itemId, opener = null) {
 
   state.detailId = item.id;
   renderDetailBody(item);
+  configureDetailActions(item);
   showDialog(els.detailDialog, opener);
 
   const closeButton = els.detailDialog.querySelector('.modal-close');
@@ -1123,12 +1599,22 @@ function openDeleteDialog(itemId, opener = null) {
   }
 
   state.deletingId = item.id;
+  els.confirmDesc.textContent = isArchivedItem(item)
+    ? 'Konten ini akan dihapus permanen dari arsip lokalmu.'
+    : 'Konten ini akan dihapus permanen dari studio lokalmu.';
   els.confirmItemTitle.textContent = item.title;
   showDialog(els.confirmDialog, opener);
 
   const cancelButton = els.confirmDialog.querySelector('.modal-actions [data-close-dialog]');
   if (cancelButton) {
     cancelButton.focus();
+  }
+}
+
+function focusPageTab(page) {
+  const tab = els.workspaceTabs.find((entry) => entry.dataset.page === page);
+  if (tab) {
+    tab.focus({ preventScroll: true });
   }
 }
 
@@ -1143,12 +1629,68 @@ function handleConfirmDelete() {
     return;
   }
 
+  const wasArchived = isArchivedItem(item);
   state.expanded.delete(item.id);
   const nextItems = state.items.filter((entry) => entry.id !== item.id);
   commitItems(nextItems, {
-    successMessage: `“${shorten(item.title, 44)}” dihapus dari studio.`,
+    successMessage: wasArchived
+      ? `“${shorten(item.title, 44)}” dihapus dari arsip.`
+      : `“${shorten(item.title, 44)}” dihapus dari studio.`,
   });
-  els.studioBoard.focus({ preventScroll: true });
+
+  if (wasArchived) {
+    focusPageTab('archive');
+  } else {
+    els.studioBoard.focus({ preventScroll: true });
+  }
+}
+
+function archiveItem(itemId) {
+  const item = state.items.find((entry) => entry.id === itemId);
+  if (!item) {
+    showToast('Konten yang mau diarsipkan tidak ditemukan.', 'error');
+    renderAll();
+    return false;
+  }
+
+  if (isArchivedItem(item)) {
+    showToast('Konten ini sudah ada di Arsip.', 'info');
+    return false;
+  }
+
+  if (item.status !== 'published') {
+    showToast('Hanya konten Published yang bisa dipindahkan ke Arsip.', 'error');
+    return false;
+  }
+
+  const updated = { ...item, archivedAt: new Date().toISOString() };
+  const nextItems = state.items.map((entry) => (entry.id === itemId ? updated : entry));
+  state.expanded.delete(itemId);
+
+  return commitItems(nextItems, {
+    successMessage: `“${shorten(item.title, 42)}” dipindahkan ke Arsip.`,
+  });
+}
+
+function restoreItem(itemId) {
+  const item = state.items.find((entry) => entry.id === itemId);
+  if (!item) {
+    showToast('Konten yang mau dikembalikan tidak ditemukan.', 'error');
+    renderAll();
+    return false;
+  }
+
+  if (!isArchivedItem(item)) {
+    showToast('Konten ini sudah ada di Studio.', 'info');
+    return false;
+  }
+
+  const updated = { ...item, archivedAt: null };
+  const nextItems = state.items.map((entry) => (entry.id === itemId ? updated : entry));
+
+  return commitItems(nextItems, {
+    successMessage: `“${shorten(item.title, 42)}” dikembalikan ke Studio.`,
+  });
 }
 
 /* ------------------------------------------------------------ item logic */
@@ -1302,7 +1844,10 @@ function addChecklistStep(itemId, form) {
 
 function handleContentClick(event) {
   const trigger = event.target.closest('[data-action]');
-  if (!trigger || !els.contentArea.contains(trigger)) {
+  if (
+    !trigger ||
+    (!els.contentArea.contains(trigger) && !els.archiveContent.contains(trigger))
+  ) {
     return;
   }
 
@@ -1321,6 +1866,37 @@ function handleContentClick(event) {
     case 'empty-reset':
       resetFilters();
       break;
+
+    case 'archive-empty-reset':
+      resetArchiveFilters();
+      break;
+
+    case 'archive-empty-published': {
+      state.page = 'studio';
+      state.filters = { ...DEFAULT_FILTERS, status: 'published' };
+      syncFilterControls();
+      renderAll();
+      const firstPublishedTitle = els.contentArea.querySelector('.card-title');
+      if (firstPublishedTitle) {
+        firstPublishedTitle.focus();
+      } else {
+        els.studioBoard.focus({ preventScroll: true });
+      }
+      break;
+    }
+
+    case 'show-all-column': {
+      state.filters.status = trigger.dataset.status || '';
+      syncFilterControls();
+      renderAll();
+      const firstTitle = els.contentArea.querySelector('.card-title');
+      if (firstTitle) {
+        firstTitle.focus();
+      } else {
+        els.studioBoard.focus({ preventScroll: true });
+      }
+      break;
+    }
 
     case 'toggle-checklist': {
       if (state.expanded.has(itemId)) {
@@ -1348,6 +1924,22 @@ function handleContentClick(event) {
     case 'advance':
       advanceItem(itemId);
       break;
+
+    case 'archive': {
+      const saved = archiveItem(itemId);
+      if (saved) {
+        focusPageTab('studio');
+      }
+      break;
+    }
+
+    case 'restore': {
+      const saved = restoreItem(itemId);
+      if (saved) {
+        focusPageTab('archive');
+      }
+      break;
+    }
 
     case 'remove-checklist':
       removeChecklistStep(itemId, trigger.dataset.checklistId);
@@ -1381,8 +1973,44 @@ function bindEvents() {
   els.btnAdd.addEventListener('click', () => openFormDialog(null, 'idea', els.btnAdd));
 
   els.contentArea.addEventListener('click', handleContentClick);
+  els.archiveContent.addEventListener('click', handleContentClick);
   els.contentArea.addEventListener('change', handleContentChange);
   els.contentArea.addEventListener('submit', handleContentSubmit);
+
+  for (const tab of els.workspaceTabs) {
+    tab.addEventListener('click', () => {
+      setWorkspacePage(tab.dataset.page);
+    });
+  }
+
+  els.archiveSearch.addEventListener('input', () => {
+    state.archiveFilters.search = els.archiveSearch.value;
+    renderArchive();
+  });
+
+  const onArchiveSelectChange = () => {
+    state.archiveFilters.platform = els.archivePlatform.value;
+    state.archiveFilters.format = els.archiveFormat.value;
+    renderArchive();
+  };
+
+  els.archivePlatform.addEventListener('change', onArchiveSelectChange);
+  els.archiveFormat.addEventListener('change', onArchiveSelectChange);
+
+  els.archiveFilterForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+  });
+
+  els.archiveFilterForm.addEventListener('reset', (event) => {
+    event.preventDefault();
+    resetArchiveFilters();
+  });
+
+  window.addEventListener('scroll', updateFloatingTop, { passive: true });
+  window.addEventListener('resize', () => {
+    updateBoardHint();
+    updateFloatingTop();
+  });
 
   els.filterSearch.addEventListener('input', () => {
     state.filters.search = els.filterSearch.value;
@@ -1463,6 +2091,20 @@ function bindEvents() {
     openFormDialog(itemId, null, opener);
   });
 
+  els.detailArchiveBtn.addEventListener('click', () => {
+    const item = state.items.find((entry) => entry.id === state.detailId);
+    if (!item) {
+      return;
+    }
+
+    const wasArchived = isArchivedItem(item);
+    closeDialog(els.detailDialog);
+    const saved = wasArchived ? restoreItem(item.id) : archiveItem(item.id);
+    if (saved) {
+      focusPageTab(wasArchived ? 'archive' : 'studio');
+    }
+  });
+
   els.confirmDeleteBtn.addEventListener('click', handleConfirmDelete);
 
   document.addEventListener('click', (event) => {
@@ -1489,35 +2131,39 @@ function bindEvents() {
     state.editingId = null;
     clearFormErrors();
     syncBodyModalState();
+    restoreDialogFocus(els.contentDialog);
   });
 
   els.detailDialog.addEventListener('close', () => {
     state.detailId = null;
     syncBodyModalState();
+    restoreDialogFocus(els.detailDialog);
   });
 
   els.confirmDialog.addEventListener('close', () => {
     state.deletingId = null;
     syncBodyModalState();
+    restoreDialogFocus(els.confirmDialog);
   });
 }
 
 function init() {
   populateSelects();
 
-  const narrowScreen =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(max-width: 760px)').matches;
-  state.view = narrowScreen ? 'list' : 'board';
+  // v0.3: Fokus jadi tampilan default; Papan tetap tersedia sebagai ikhtisar.
+  state.view = 'list';
+  state.page = 'studio';
 
   bindEvents();
 
   const loaded = loadContent();
   state.items = loaded.items;
   state.filters = { ...DEFAULT_FILTERS };
+  state.archiveFilters = { ...DEFAULT_ARCHIVE_FILTERS };
 
   els.issueDate.textContent = formatIssueDate(new Date());
   syncFilterControls();
+  syncArchiveFilterControls();
   renderAll();
 
   if (loaded.source === 'recovered') {
@@ -1525,6 +2171,12 @@ function init() {
       'Data lokal rusak atau versinya tidak cocok. Studio dikembalikan ke contoh awal yang aman.',
       'warning',
       7500,
+    );
+  } else if (loaded.source === 'migrated') {
+    showToast(
+      'Data lokal diperbarui ke format v0.3. Semua konten tetap aman.',
+      'info',
+      5600,
     );
   }
 

@@ -2,7 +2,47 @@ import {
   ACTIVE_STATUSES,
   STATUSES,
   isValidDateString,
+  isValidIsoTimestamp,
 } from './validator.js';
+
+export const ARCHIVE_SUGGEST_AFTER_DAYS = 30;
+
+/**
+ * Konten dianggap terarsip bila memiliki archivedAt berupa timestamp ISO.
+ * Field null/undefined berarti konten masih aktif di Studio.
+ */
+export function isArchivedItem(item) {
+  return (
+    item !== null &&
+    typeof item === 'object' &&
+    typeof item.archivedAt === 'string' &&
+    item.archivedAt.trim() !== ''
+  );
+}
+
+/**
+ * Memisahkan konten aktif (Studio) dan konten arsip tanpa memutasi array asli.
+ *
+ * @returns {{ active: object[], archived: object[] }}
+ */
+export function splitItemsByArchive(items) {
+  const active = [];
+  const archived = [];
+
+  if (!Array.isArray(items)) {
+    return { active, archived };
+  }
+
+  for (const item of items) {
+    if (isArchivedItem(item)) {
+      archived.push(item);
+    } else {
+      active.push(item);
+    }
+  }
+
+  return { active, archived };
+}
 
 /**
  * Menghitung progres checklist produksi.
@@ -44,6 +84,7 @@ export function getClashMap(items) {
     if (
       item === null ||
       typeof item !== 'object' ||
+      isArchivedItem(item) ||
       !ACTIVE_STATUSES.includes(item.status) ||
       !isValidDateString(item.targetDate)
     ) {
@@ -69,6 +110,7 @@ export function isClashing(item, clashMap) {
   if (
     item === null ||
     typeof item !== 'object' ||
+    isArchivedItem(item) ||
     !ACTIVE_STATUSES.includes(item.status) ||
     !isValidDateString(item.targetDate) ||
     clashMap === null ||
@@ -226,26 +268,148 @@ export function getFilteredItems(items, filters = {}) {
 }
 
 /**
- * Ringkasan studio: jumlah konten per status dan jumlah tanggal padat.
+ * Ringkasan studio: jumlah konten aktif per status dan jumlah tanggal padat.
+ * Konten arsip tidak dihitung ke ringkasan maupun deteksi bentrok.
  *
- * @returns {{ statusCounts: Record<string, number>, clashDateCount: number }}
+ * @returns {{ statusCounts: Record<string, number>, clashDateCount: number, activeCount: number, archivedCount: number }}
  */
 export function getStudioSummary(items) {
   const list = Array.isArray(items) ? items : [];
+  const { active, archived } = splitItemsByArchive(list);
   const statusCounts = Object.fromEntries(STATUSES.map((status) => [status, 0]));
+  let activeCount = 0;
 
-  for (const item of list) {
+  for (const item of active) {
     if (
       item !== null &&
       typeof item === 'object' &&
       Object.prototype.hasOwnProperty.call(statusCounts, item.status)
     ) {
       statusCounts[item.status] += 1;
+      activeCount += 1;
     }
   }
 
   return {
     statusCounts,
-    clashDateCount: Object.keys(getClashMap(list)).length,
+    clashDateCount: Object.keys(getClashMap(active)).length,
+    activeCount,
+    archivedCount: archived.length,
   };
+}
+
+function parseArchivedAt(item) {
+  if (
+    item === null ||
+    typeof item !== 'object' ||
+    typeof item.archivedAt !== 'string'
+  ) {
+    return Number.NaN;
+  }
+
+  const time = Date.parse(item.archivedAt);
+  return Number.isFinite(time) ? time : Number.NaN;
+}
+
+/**
+ * Mengurutkan konten arsip: archivedAt terbaru lebih dulu, lalu createdAt
+ * terbaru, lalu urutan asli. Array asli tidak dimutasi.
+ */
+export function sortArchivedItems(items) {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  const decorated = items.map((item, index) => ({
+    item,
+    index,
+    archivedTime: parseArchivedAt(item),
+    createdTime: parseCreatedAt(item),
+  }));
+
+  decorated.sort((a, b) => {
+    if (Number.isFinite(a.archivedTime) && Number.isFinite(b.archivedTime) && a.archivedTime !== b.archivedTime) {
+      return b.archivedTime - a.archivedTime;
+    }
+
+    if (Number.isFinite(a.archivedTime) !== Number.isFinite(b.archivedTime)) {
+      return Number.isFinite(a.archivedTime) ? -1 : 1;
+    }
+
+    if (Number.isFinite(a.createdTime) && Number.isFinite(b.createdTime) && a.createdTime !== b.createdTime) {
+      return b.createdTime - a.createdTime;
+    }
+
+    return a.index - b.index;
+  });
+
+  return decorated.map((entry) => entry.item);
+}
+
+/**
+ * Filter arsip (pencarian, platform, format) lalu urutkan terbaru diarsipkan.
+ * Filter status dan clash tidak dipakai di arsip.
+ */
+export function getFilteredArchiveItems(items, filters = {}) {
+  const { archived } = splitItemsByArchive(items);
+  const activeFilters =
+    filters !== null && typeof filters === 'object' ? filters : {};
+
+  const filtered = filterItems(archived, {
+    search: activeFilters.search,
+    platform: activeFilters.platform,
+    format: activeFilters.format,
+  });
+
+  return sortArchivedItems(filtered);
+}
+
+/**
+ * Menghitung selisih hari kalender lokal dari targetDate sampai `now`.
+ * Mengembalikan null bila tanggal tidak valid.
+ */
+export function getDaysSinceTargetDate(item, now = new Date()) {
+  if (
+    item === null ||
+    typeof item !== 'object' ||
+    !isValidDateString(item.targetDate)
+  ) {
+    return null;
+  }
+
+  const [year, month, day] = item.targetDate.split('-').map(Number);
+  const targetUtc = Date.UTC(year, month - 1, day);
+  const base = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const todayUtc = Date.UTC(base.getFullYear(), base.getMonth(), base.getDate());
+
+  return Math.floor((todayUtc - targetUtc) / 86400000);
+}
+
+/**
+ * Konten Published aktif disarankan masuk arsip bila sudah tayang >= 30 hari.
+ * Saran hanya muncul untuk konten yang belum diarsipkan dan punya tanggal valid.
+ */
+export function shouldSuggestArchive(item, now = new Date()) {
+  if (
+    item === null ||
+    typeof item !== 'object' ||
+    isArchivedItem(item) ||
+    item.status !== 'published'
+  ) {
+    return false;
+  }
+
+  const days = getDaysSinceTargetDate(item, now);
+  return days !== null && days >= ARCHIVE_SUGGEST_AFTER_DAYS;
+}
+
+/**
+ * Apakah archivedAt berupa timestamp ISO valid (dipakai untuk data arsip).
+ */
+export function hasValidArchivedAt(item) {
+  return (
+    item !== null &&
+    typeof item === 'object' &&
+    isValidIsoTimestamp(item.archivedAt)
+  );
 }

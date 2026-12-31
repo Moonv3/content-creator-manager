@@ -34,6 +34,13 @@ Aplikasi web manajemen produksi konten untuk kreator yang dikemas dengan gaya vi
 - `checklist`: array objek `{ id, label, isDone }` (langkah produksi seperti riset, skrip, rekam, edit, *thumbnail*, *caption*)
 - `notes`: string catatan produksi singkat (opsional)
 - `createdAt`: string ISO timestamp
+- `archivedAt`: string ISO timestamp atau `null` (v0.3; hanya boleh terisi untuk item berstatus `published`)
+
+### 3.2 Skema Penyimpanan (`localStorage`)
+- Key: `content-creator-manager:state`, isi `{ "version": 2, "items": ContentItem[] }`.
+- `SCHEMA_VERSION = 2` (v0.3). Data contoh bawaan: 6 konten aktif dengan `archivedAt: null`.
+- **Migrasi v1 → v2 (non-destruktif):** payload `version: 1` yang seluruh itemnya valid dinormalisasi dengan menambahkan `archivedAt: null`, disimpan ulang sebagai versi 2, lalu aplikasi menampilkan toast info (`sumber: 'migrated'`). Isi konten tidak diubah.
+- **Pemulihan aman:** payload rusak, versi tidak dikenal, item tidak valid, atau `archivedAt` tidak valid / melekat pada item non-`published` dikembalikan ke 6 data contoh v2 (`sumber: 'recovered'`) dengan toast peringatan.
 
 ## 4. Aturan Bisnis & Logika Inti
 1. **Validasi Input:**
@@ -52,6 +59,12 @@ Aplikasi web manajemen produksi konten untuk kreator yang dikemas dengan gaya vi
    - Pencarian kata kunci pada `title`, `hook`, atau `notes`.
 5. **Pengurutan:**
    - Item dengan `targetDate` diurutkan kronologis; item tanpa tanggal (`idea` belum terjadwal) ditempatkan di bagian akhir atau terpisah.
+6. **Arsip (v0.3):**
+   - Hanya item berstatus `published` yang boleh diarsipkan (mengisi `archivedAt = ISO now`).
+   - Item ber-`archivedAt` tidak tampil di Studio, tidak dihitung di Ringkasan Studio, dan tidak ikut deteksi *clash*.
+   - `Kembalikan ke Studio` mengosongkan `archivedAt` (`null`) dan mempertahankan status `published`.
+   - **Saran arsip:** item `published` dengan `targetDate` valid dan sudah lewat **≥ 30 hari** (`ARCHIVE_SUGGEST_AFTER_DAYS = 30`) mendapat tag/banner "Siap diarsipkan"; saran bersifat informatif dan tidak mengarsipkan otomatis.
+   - Halaman **Arsip** mengelompokkan item arsip ke dalam sesi bulanan berdasarkan `archivedAt` (`Sesi Arsip // <Bulan Tahun>`), dengan pencarian `title`/`hook`/`notes` serta filter platform dan format, ringkasan arsip (total arsip, jumlah sesi, catatan pengecualian), aksi Detail, Kembalikan ke Studio, dan Hapus dengan konfirmasi.
 
 ## 5. Penanganan *Edge Case*
 - **Belum ada konten:** Tampilkan *empty state* bergaya *zine studio* dengan tombol tambah konten pertama.
@@ -68,3 +81,12 @@ Aplikasi web manajemen produksi konten untuk kreator yang dikemas dengan gaya vi
 - **Ringkasan Playful:** Setiap kartu Ringkasan Studio memiliki ikon *doodle* SVG inline, nomor edisi samar (`01–06`), tekstur halftone, dan satuan jenaka. Kartu **Tanggal Padat** menampilkan stempel dinamis `AMAN` saat belum ada bentrok dan `PADAT!` saat ada tanggal bentrok. Perilaku klik-filter, angka `[data-summary-count]`, dan `aria-pressed` tidak berubah.
 - **Kredit Developer:** Footer wajib berupa kolofon yang memuat kredit **"Dirancang & dibangun oleh MUN STUDIO"** (tautan ke `https://github.com/Moonv3`) dan tetap terlihat di mobile. Aturan ini menjadi standar untuk semua web app yang di-generate berikutnya.
 - **Versi:** `v0.1` adalah baseline Fase 0–4 (tag `v0.1`), `v0.2` adalah Fase 5 (pinggir zine, ringkasan playful, kredit Mun Studio).
+
+## 7. Ruang Napas & Arsip (v0.3)
+- **Navigasi Studio / Arsip:** tab halaman di atas area kerja (`Studio` dan `Arsip`) lengkap dengan jumlah item aktif dan arsip. Tab aktif ditandai `aria-pressed`.
+- **Tampilan Fokus (default):** daftar satu kartu lebar per baris (maks. 1000px) dengan ruang lega; di layar ≥ 900px kartu memakai grid dua kolom (judul/meta/hook di kiri, progres/toggle/aksi di kanan, panel *checklist* melebar penuh); di layar sempit menumpuk satu kolom. Tampilan **Papan** menjadi tombol ikhtisar terpisah. Preferensi tampilan tidak dipersist.
+- **Papan ringkas:** kartu ringkas hanya memuat judul, platform/format, tanggal, badge bentrok, progres mini, dan aksi utama (Lanjut/Arsipkan + Detail); *hook*, panel *checklist*, Edit, dan Hapus disembunyikan di Papan. Kolom `minmax(274px, 1fr)`, gap 18px, `min-width: 1442px` dengan scroll horizontal di dalam kontainer plus petunjuk geser. Tiap kolom menampilkan maksimal **6 kartu**; sisanya lewat tombol `+N lainnya` yang mengatur filter status ke tahap tersebut sehingga semua kartu tahap tampil dan kolom lain menampilkan pesan filter-kosong.
+- **Ringkasan Studio:** 6 kartu; 3 kolom × 2 baris pada ≤ 1500px, 6 sejajar hanya di layar lebar, tetap ikon SVG, ghost `01–06`, satuan jenaka, stempel `AMAN`/`PADAT!`. Angka hanya menghitung item aktif.
+- **Kembali ke atas:** tombol statis di akhir halaman sebelum footer (`href="#top"`, target sentuh ≥ 44px) + tombol melayang yang muncul setelah scroll jauh dan otomatis bersembunyi saat footer terlihat agar tidak menutupi kredit.
+- **Fokus & aksesibilitas:** skip link ke `#main-content`, fokus dialog dikembalikan ke pemicu saat ditutup, `prefers-reduced-motion` menonaktifkan animasi/scroll halus.
+- **Ditunda:** tracker metrik/views/likes/comments, catatan evaluasi, monetisasi, ekspor/impor JSON (rencana v0.4 "Tracker & Evaluasi"); SFX/micro-interaction opt-in (rencana v0.5 "Zine Hidup"); Web3 (eksperimen terpisah).

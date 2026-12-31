@@ -1,7 +1,7 @@
 import { validateContentItem } from './validator.js';
 
 export const STORAGE_KEY = 'content-creator-manager:state';
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -50,6 +50,7 @@ export function createSampleItems(now = new Date()) {
       ],
       notes: 'Potong bagian pembuka jadi 3 detik. Uji A/B dua versi hook di TikTok.',
       createdAt: createdAt(1),
+      archivedAt: null,
     },
     {
       id: 'sample-bts-studio',
@@ -69,6 +70,7 @@ export function createSampleItems(now = new Date()) {
       ],
       notes: 'Rekam BTS dengan kamera HP. Jangan lupa lampu utama digeser 45 derajat.',
       createdAt: createdAt(2),
+      archivedAt: null,
     },
     {
       id: 'sample-edit-tools',
@@ -86,6 +88,7 @@ export function createSampleItems(now = new Date()) {
       ],
       notes: 'Bandingkan potong klip, subtitle, dan color grading. Simpan screenshot UI untuk slide.',
       createdAt: createdAt(3),
+      archivedAt: null,
     },
     {
       id: 'sample-riset-tren',
@@ -99,6 +102,7 @@ export function createSampleItems(now = new Date()) {
       checklist: [],
       notes: 'Cari 5 data pendukung dan satu contoh konten viral per tren. Jadwalkan riset sebelum menulis.',
       createdAt: createdAt(4),
+      archivedAt: null,
     },
     {
       id: 'sample-podcast-audiens',
@@ -117,6 +121,7 @@ export function createSampleItems(now = new Date()) {
       ],
       notes: 'Tayang di Spotify dan YouTube. Potong 3 klip pendek untuk TikTok.',
       createdAt: createdAt(5),
+      archivedAt: null,
     },
     {
       id: 'sample-mitos-produktif',
@@ -133,6 +138,7 @@ export function createSampleItems(now = new Date()) {
       ],
       notes: 'Rancang thread 7 poin. Tambahkan satu pertanyaan interaktif di akhir.',
       createdAt: createdAt(6),
+      archivedAt: null,
     },
   ];
 }
@@ -184,29 +190,50 @@ function isValidItemList(items) {
   return true;
 }
 
-function isValidPayload(payload) {
+function normalizeItem(item) {
+  if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+    return item;
+  }
+
+  return {
+    ...item,
+    archivedAt: item.archivedAt === undefined ? null : item.archivedAt,
+  };
+}
+
+function normalizeItems(items) {
+  return Array.isArray(items) ? items.map(normalizeItem) : items;
+}
+
+function isValidPayload(payload, expectedVersion) {
   return (
     payload !== null &&
     typeof payload === 'object' &&
     !Array.isArray(payload) &&
-    payload.version === SCHEMA_VERSION &&
+    payload.version === expectedVersion &&
     isValidItemList(payload.items)
   );
 }
 
 /**
  * Menyimpan seluruh konten ke storage sebagai payload berversi.
+ * Item lama tanpa archivedAt dinormalisasi menjadi null.
  * Menolak menulis data yang tidak valid agar storage tidak ikut rusak.
  *
  * @returns {boolean} true bila berhasil ditulis.
  */
 export function saveContent(items, storage = getDefaultStorage()) {
-  if (!isStorageUsable(storage) || !isValidItemList(items)) {
+  const normalizedItems = normalizeItems(items);
+
+  if (!isStorageUsable(storage) || !isValidItemList(normalizedItems)) {
     return false;
   }
 
   try {
-    const payload = JSON.stringify({ version: SCHEMA_VERSION, items });
+    const payload = JSON.stringify({
+      version: SCHEMA_VERSION,
+      items: normalizedItems,
+    });
     storage.setItem(STORAGE_KEY, payload);
     return true;
   } catch {
@@ -218,13 +245,14 @@ export function saveContent(items, storage = getDefaultStorage()) {
  * Memuat konten dari storage dengan fallback aman.
  *
  * source:
- * - 'storage'   : data tersimpan valid dan dipakai apa adanya (termasuk array kosong)
+ * - 'storage'   : data versi terbaru yang valid (termasuk array kosong)
+ * - 'migrated'  : data versi 1 yang valid -> dinormalisasi ke versi 2 (archivedAt: null)
  * - 'seed'      : storage kosong / tidak tersedia -> data contoh awal
  * - 'recovered' : data rusak / versi tidak cocok -> data contoh awal + perbaiki storage
  *
  * saved: apakah state saat ini berhasil tertulis di storage.
  *
- * @returns {{ items: object[], source: 'storage' | 'seed' | 'recovered', saved: boolean }}
+ * @returns {{ items: object[], source: 'storage' | 'migrated' | 'seed' | 'recovered', saved: boolean }}
  */
 export function loadContent(storage = getDefaultStorage(), now = new Date()) {
   if (!isStorageUsable(storage)) {
@@ -250,10 +278,20 @@ export function loadContent(storage = getDefaultStorage(), now = new Date()) {
     parsed = null;
   }
 
-  if (!isValidPayload(parsed)) {
+  // Migrasi non-destruktif v0.2 (skema 1) -> v0.3 (skema 2).
+  if (isValidPayload(parsed, 1)) {
+    const items = normalizeItems(parsed.items);
+    return { items, source: 'migrated', saved: saveContent(items, storage) };
+  }
+
+  if (!isValidPayload(parsed, SCHEMA_VERSION)) {
     const items = createSampleItems(now);
     return { items, source: 'recovered', saved: saveContent(items, storage) };
   }
 
-  return { items: parsed.items, source: 'storage', saved: true };
+  return {
+    items: normalizeItems(parsed.items),
+    source: 'storage',
+    saved: true,
+  };
 }

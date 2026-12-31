@@ -14,6 +14,7 @@
 - **FR-11 (Saran Arsip):** Memberi tag "Siap diarsipkan" pada konten `published` bertanggal valid ≥ 30 hari lalu.
 - **FR-12 (Migrasi Skema v2):** Memigrasikan payload v1 valid secara non-destruktif (`archivedAt: null`), memulihkan data contoh v2 untuk payload rusak/tidak valid.
 - **FR-13 (Kembali ke Atas):** Menyediakan tombol statis sebelum footer dan tombol melayang yang tersembunyi saat footer terlihat.
+- **FR-14 (Mode Tampilan Explorer, v0.4):** Studio punya empat mode tampilan — **Fokus** (default), **Galeri**, **Tabel**, **Papan** — dan Arsip memakai mode yang sama (Fokus, Galeri, Tabel) secara berkesinambungan; saat preferensi `papan`, Arsip merender Tabel. Preferensi dipersist di `content-creator-manager:prefs` tanpa mengubah skema konten; Tabel menumpuk menjadi kartu label–nilai di ≤ 640px.
 
 ## 2. Kebutuhan Non-Fungsional (NFR)
 - **NFR-01 (Gaya Visual *Neo-Brutalism* + *Zine Studio*):** Konsisten memakai *border* tegas, *hard shadow*, aksen warna status kontras, dan kombinasi tipografi *bold sans-serif* + *monospace*.
@@ -59,3 +60,6 @@
 11. **Skema v2 & migrasi:** payload v1 valid termigrasi non-destruktif dengan `archivedAt: null` dan toast info; payload rusak/versi asing/item invalid/`archivedAt` invalid tetap pulih ke 6 sampel v2.
 12. **Kembali ke atas:** tombol statis (`href="#top"`, ≥ 44px) tampil sebelum footer; tombol melayang muncul setelah scroll dan bersembunyi saat footer terlihat; kredit MUN STUDIO tetap terlihat di mobile.
 13. **Aksesibilitas & fallback:** `localStorage` tidak tersedia tetap berjalan di memori dengan pemberitahuan; `prefers-reduced-motion` dihormati; nol error console dan nol `NaN`.
+
+## 7. Acceptance Criteria Tambahan (v0.4 — Fase 7)
+14. **Mode tampilan Explorer:** Fokus default; Galeri 2–3 kolom; Tabel 5 kolom yang menumpuk menjadi kartu label–nilai di ≤ 640px; Papan tidak berubah. Pilihan mode bertahan setelah reload lewat key terpisah `content-creator-manager:prefs`, tidak mengubah skema konten, dan nilai preferensi rusak kembali ke Fokus. Di Arsip, mode Fokus/Galeri/Tabel mengikuti preferensi yang sama dan Papan jatuh ke Tabel tanpa menimpa preferensi. Tidak ada *overflow* horizontal di 320–2560px, tombol mode ≥ 44px di mobile, dan nol error console.

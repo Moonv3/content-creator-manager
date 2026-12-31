@@ -12,14 +12,17 @@
 - [x] **Fase 4 — Uji Edge Case & Polish:** Uji *checklist* kosong, pindah status tanpa tanggal, jadwal bentrok di hari sama, `localStorage` korup, dan rapikan tampilan responsif.
 - [x] **Fase 5 — Pinggir Zine, Ringkasan Playful & Kredit Mun Studio (v0.2):** Tambah kolase dekoratif di *gutter* layar lebar, ikon *doodle* + stempel dinamis pada Ringkasan Studio, kolofon dengan kredit **Mun Studio**, dokumentasi v0.2, dan verifikasi regresi.
 - [x] **Fase 6 — Ruang Napas & Arsip (v0.3):** Tampilan **Fokus** default + **Papan** ringkas (maks. 6 kartu/kolom), halaman **Arsip** dengan sesi bulanan, saran arsip ≥ 30 hari, restore/hapus arsip, tombol kembali ke atas statis + melayang, skema data v2 + migrasi non-destruktif v1 → v2, dokumentasi v0.3, dan verifikasi.
+- [x] **Fase 7 — Mode Tampilan Explorer (v0.4):** Empat mode Studio (**Fokus** default, **Galeri**, **Tabel**, **Papan**) + tiga mode Arsip (**Fokus**, **Galeri**, **Tabel**, dengan Papan jatuh ke Tabel), preferensi tampilan dipersist di key terpisah `content-creator-manager:prefs`, tabel responsif (kartu label–nilai di ≤ 640px), tanpa mengubah skema konten v2.
+- [ ] **Fase 8 — Tracker & Evaluasi (v0.4):** Metrik manual views/likes/comments + snapshot, catatan evaluasi, monetisasi manual, laporan, ekspor/impor JSON, skema data v3 + migrasi non-destruktif v1/v2 → v3.
 
 ## Fase Aktif
-- **Selesai** — seluruh fase (0–6) selesai dan tervalidasi.
+- **Fase 8 — Tracker & Evaluasi (v0.4)** sedang dikerjakan; Fase 0–7 selesai dan tervalidasi.
 
 ## Rilis & Backup
 - `v0.1` — baseline Fase 0–4 (commit `2153d43`), di-*tag* dan di-*push* ke GitHub (`Moonv3/content-creator-manager`) sebagai backup sebelum perubahan v0.2.
 - `v0.2` — Fase 5 (pinggir zine, ringkasan playful, kredit Mun Studio), di-*tag* dan di-*push* setelah verifikasi.
 - `v0.3` — Fase 6 (Fokus & Papan ringkas, Arsip bulanan, kembali ke atas, skema v2), di-*tag* dan di-*push* setelah verifikasi.
+- `v0.4` — Fase 7–8 (Mode Tampilan Explorer + Tracker & Evaluasi, skema v3), disiapkan untuk di-*tag* dan di-*push* setelah seluruh fase terverifikasi.
 
 ## Catatan Verifikasi Fase 4
 - Edge case lolos: *checklist* kosong `0/0 · 0%` tanpa `NaN`, status `ready`/`published` tanpa `targetDate` ditolak (form maupun tombol "Lanjut ke …"), *clash* hanya menghitung status aktif dengan tanggal valid, `localStorage` korup/versi salah/item invalid pulih ke data contoh dan memperbaiki storage.
@@ -42,3 +45,11 @@
 - **Aksesibilitas:** kontras teks elemen baru (tab, tag arsip/saran, kartu arsip, tombol) lolos ambang; satu `h1`; `lang="id"`; skip link ke `#main-content`; dialog detail arsip modal + `Esc` menutup dan mengembalikan fokus ke tombol pemicu; `prefers-reduced-motion` mematikan scroll halus dan transisi.
 - **Fallback:** `localStorage` diblokir tetap menjalankan 6 data contoh di memori dengan toast peringatan; aksi arsip tetap bekerja di memori dengan toast gagal simpan.
 - **Regresi & kualitas:** seluruh teks lama v0.1–v0.2 dipertahankan; nol `NaN` dan nol karakter rusak (`U+FFFD`); nol error console/*uncaught*; screenshot Fokus/Papan/Arsip/detail/konfirmasi/footer diperiksa di desktop (1440–2560px) dan mobile (320–768px).
+
+## Catatan Verifikasi Fase 7 (v0.4)
+- **Fungsional mode (59/59 cek browser):** default Fokus; Studio berpindah ke Galeri (grid 2 kolom, 3 kolom ≥ 1280px), Tabel (5 kolom: Judul konten, Status, Tanggal, Progres, Aksi), dan Papan; preferensi tersimpan di `content-creator-manager:prefs` dan bertahan setelah reload; skema konten tetap v2 (tidak ada field baru).
+- **Kesinambungan Studio ↔ Arsip:** mode yang sama dipakai di Arsip (Fokus, Galeri, Tabel); saat Studio di Papan, Arsip merender Tabel dengan tombol Tabel `aria-pressed="true"` tanpa menimpa preferensi; memilih mode di Arsip langsung tercermin di Studio; tabel arsip memuat kolom Judul konten, Diarsipkan, Terbit, Progres, Aksi (Detail, Kembalikan ke Studio, Hapus) dan item arsip tetap dikelompokkan per sesi bulanan.
+- **Aksi padat:** Galeri dan Tabel menampilkan Detail + aksi utama (Lanjut ke tahap berikutnya / Arsipkan) tanpa Edit/Hapus inline (lewat dialog Detail); kartu Fokus tidak berubah.
+- **Responsif & aksesibilitas:** tanpa *overflow* horizontal di 320, 375, 1024, 1440px; tabel menumpuk menjadi kartu label–nilai (header disembunyikan secara visual) di ≤ 640px; tombol mode dan aksi tabel ≥ 44px di mobile; tombol mode memakai `aria-pressed` dan label grup yang jelas.
+- **Ketahanan preferensi:** JSON rusak, `null`, array, dan nilai tak dikenal kembali ke Fokus; nilai lama `list` → Fokus dan `board` → Papan; preferensi rusak tidak menyentuh data konten.
+- **Regresi:** Papan tetap membatasi 6 kartu per kolom + `+N lainnya`; checklist kosong tetap `0/0 · 0%`; nol `NaN`; nol error console/*uncaught*; screenshot Galeri/Tabel/Papan/Arsip diperiksa di desktop dan mobile.

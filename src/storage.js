@@ -1,7 +1,9 @@
 import { validateContentItem } from './validator.js';
 
 export const STORAGE_KEY = 'content-creator-manager:state';
+export const PREFS_KEY = 'content-creator-manager:prefs';
 export const SCHEMA_VERSION = 2;
+export const VIEW_MODES = Object.freeze(['focus', 'galeri', 'tabel', 'papan']);
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -294,4 +296,54 @@ export function loadContent(storage = getDefaultStorage(), now = new Date()) {
     source: 'storage',
     saved: true,
   };
+}
+
+function normalizeViewMode(value) {
+  if (value === 'list') {
+    return 'focus';
+  }
+  if (value === 'board') {
+    return 'papan';
+  }
+  return VIEW_MODES.includes(value) ? value : 'focus';
+}
+
+/**
+ * Preferensi tampilan (view) disimpan terpisah dari data konten agar skema
+ * konten tetap bersih. Nilai rusak/tidak dikenal kembali ke 'focus'.
+ */
+export function loadViewPreference(storage = getDefaultStorage()) {
+  if (!isStorageUsable(storage)) {
+    return 'focus';
+  }
+
+  try {
+    const raw = storage.getItem(PREFS_KEY);
+    if (!raw) {
+      return 'focus';
+    }
+    const parsed = JSON.parse(raw);
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? normalizeViewMode(parsed.view)
+      : 'focus';
+  } catch {
+    return 'focus';
+  }
+}
+
+/**
+ * Menyimpan preferensi tampilan. Gagal menyimpan bukan error fatal; tampilan
+ * tetap berganti untuk sesi ini.
+ */
+export function saveViewPreference(view, storage = getDefaultStorage()) {
+  if (!isStorageUsable(storage)) {
+    return false;
+  }
+
+  try {
+    storage.setItem(PREFS_KEY, JSON.stringify({ view: normalizeViewMode(view) }));
+    return true;
+  } catch {
+    return false;
+  }
 }

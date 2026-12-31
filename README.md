@@ -2,13 +2,14 @@
 
 Aplikasi manajemen produksi konten **100% lokal di browser** dengan gaya **Neo-Brutalism + Zine Studio**. Catat ide mentah, pecah jadi checklist, atur jadwal tayang, dan biarkan bentrok jadwal ketahuan lebih awal.
 
-**Versi saat ini: `v0.3`** · rilis `v0.1` dan `v0.2` tersedia di tag dan release GitHub.
+**Versi stabil terbaru: `v0.3`** · `v0.4` (Mode Tampilan Explorer + Tracker & Evaluasi) sedang dikerjakan. Rilis `v0.1`–`v0.3` tersedia di tag dan release GitHub.
 
 ## Fitur
 
 - CRUD konten lengkap: judul, platform, format, status pipeline, tanggal target, *hook*, target audiens, dan catatan produksi.
-- **Tampilan Fokus (default):** satu kartu lebar per baris dengan ruang lega; di desktop kartu terbagi dua kolom (judul/meta/hook di kiri, progres/toggle/aksi di kanan) dan *checklist* melebar penuh.
+- **Empat mode tampilan Studio (v0.4):** **Fokus** (default, kartu lebar dengan *checklist* inline; dua kolom di desktop), **Galeri** (grid kartu 2–3 kolom berisi blok warna status/platform, judul, hook, tanggal, progres, badge, aksi utama), **Tabel** (baris padat: Judul, Status, Tanggal, Progres, Aksi; di ≤ 640px menumpuk jadi kartu label–nilai), dan **Papan** ikhtisar. Pilihan mode diingat setelah reload lewat key terpisah `content-creator-manager:prefs`.
 - **Papan ikhtisar:** pipeline 5 kolom (`Idea → Scripting → Production → Ready → Published`) dengan kartu ringkas, scroll horizontal di dalam kontainer, dan maksimal 6 kartu per kolom + tombol `+N lainnya`.
+- **Mode di Arsip:** Fokus, Galeri, dan Tabel mengikuti preferensi yang sama dengan Studio; bila Studio sedang di Papan, Arsip merender Tabel tanpa menimpa preferensi.
 - Pencarian, filter status/platform/format, filter *clash*, dan klik kartu Ringkasan Studio untuk menyaring cepat.
 - Checklist produksi interaktif dengan progres otomatis; checklist kosong aman (`0/0 · 0%`, tanpa `NaN`).
 - Detektor jadwal padat: 2+ konten aktif di tanggal yang sama ditandai `PADAT!`.
@@ -32,7 +33,7 @@ Lalu buka alamat yang ditampilkan (misalnya `http://localhost:3000`). Server sta
 
 > Catatan Windows: di sebagian mesin `python -m http.server` mengirim `.js` sebagai `text/plain` sehingga module diblokir. Jika itu terjadi, gunakan `npx serve .`.
 
-Semua data tersimpan di `localStorage` browser (key `content-creator-manager:state`). Tidak ada server aplikasi, akun, atau pengiriman data ke luar.
+Semua data tersimpan di `localStorage` browser (key `content-creator-manager:state`; preferensi tampilan di `content-creator-manager:prefs`). Tidak ada server aplikasi, akun, atau pengiriman data ke luar.
 
 ## Struktur
 

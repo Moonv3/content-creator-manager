@@ -241,9 +241,11 @@
               <h2 id="toolbar-title">Meja Kerja</h2>
               <p class="result-count" id="result-count" role="status" aria-live="polite">Memuat konten…</p>
             </div>
-            <div class="view-switch" role="group" aria-label="Mode tampilan">
-              <button type="button" class="view-btn" data-view="board" aria-pressed="false">Papan</button>
-              <button type="button" class="view-btn" data-view="list" aria-pressed="true">Fokus</button>
+            <div class="view-switch" role="group" aria-label="Mode tampilan studio" data-view-switch="studio">
+              <button type="button" class="view-btn" data-view="focus" aria-pressed="true">Fokus</button>
+              <button type="button" class="view-btn" data-view="galeri" aria-pressed="false">Galeri</button>
+              <button type="button" class="view-btn" data-view="tabel" aria-pressed="false">Tabel</button>
+              <button type="button" class="view-btn" data-view="papan" aria-pressed="false">Papan</button>
             </div>
           </div>
 
@@ -312,6 +314,11 @@
             <div class="toolbar-title-wrap">
               <h2>Lemari Arsip</h2>
               <p class="result-count" id="archive-result-count" role="status" aria-live="polite">Belum ada arsip</p>
+            </div>
+            <div class="view-switch" role="group" aria-label="Mode tampilan arsip" data-view-switch="archive">
+              <button type="button" class="view-btn" data-view="focus" aria-pressed="true">Fokus</button>
+              <button type="button" class="view-btn" data-view="galeri" aria-pressed="false">Galeri</button>
+              <button type="button" class="view-btn" data-view="tabel" aria-pressed="false">Tabel</button>
             </div>
           </div>
 

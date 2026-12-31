@@ -19,7 +19,13 @@ import {
   getStudioSummary,
   shouldSuggestArchive,
 } from './content-engine.js';
-import { loadContent, saveContent } from './storage.js';
+import {
+  VIEW_MODES,
+  loadContent,
+  loadViewPreference,
+  saveContent,
+  saveViewPreference,
+} from './storage.js';
 
 const STATUS_LABELS = Object.freeze({
   idea: 'Idea',
@@ -64,7 +70,7 @@ const state = {
   filters: { ...DEFAULT_FILTERS },
   archiveFilters: { ...DEFAULT_ARCHIVE_FILTERS },
   page: 'studio',
-  view: 'list',
+  view: 'focus',
   expanded: new Set(),
   editingId: null,
   detailId: null,
@@ -97,6 +103,7 @@ const els = {
   filterClash: byId('filter-clash'),
   filterReset: byId('filter-reset'),
   viewButtons: Array.from(document.querySelectorAll('.view-btn')),
+  viewSwitches: Array.from(document.querySelectorAll('[data-view-switch]')),
   btnAdd: byId('btn-add-content'),
   toastRegion: byId('toast-region'),
 
@@ -421,9 +428,25 @@ function renderSummary() {
   }
 }
 
+/**
+ * Tampilan efektif per halaman. Studio punya 4 mode; Arsip memakai mode yang
+ * sama (berkesinambungan) kecuali Papan — di Arsip Papan jatuh ke Tabel.
+ */
+function getEffectiveView(page = state.page) {
+  if (page === 'archive' && state.view === 'papan') {
+    return 'tabel';
+  }
+  return state.view;
+}
+
 function renderViewSwitch() {
   for (const button of els.viewButtons) {
-    button.setAttribute('aria-pressed', button.dataset.view === state.view ? 'true' : 'false');
+    const group = button.closest('[data-view-switch]');
+    const pageKind = group && group.dataset.viewSwitch === 'archive' ? 'archive' : 'studio';
+    button.setAttribute(
+      'aria-pressed',
+      button.dataset.view === getEffectiveView(pageKind) ? 'true' : 'false',
+    );
   }
 }
 
@@ -551,6 +574,8 @@ function buildChecklistPanel(item) {
 
 function buildCard(item, clashMap, variant = 'focus') {
   const compact = variant === 'board';
+  const variantClass =
+    variant === 'focus' ? 'card-focus' : compact ? 'card-compact' : 'card-gallery';
   const progress = getProgress(item.checklist);
   const clashCount = isClashing(item, clashMap) ? clashMap[item.targetDate] : 0;
   const isExpanded = state.expanded.has(item.id);
@@ -636,7 +661,8 @@ function buildCard(item, clashMap, variant = 'focus') {
     ),
   );
 
-  if (!compact) {
+  // Checklist inline hanya di Fokus; Galeri/Papan mengandalkan dialog Detail.
+  if (variant === 'focus') {
     children.push(
       el(
         'button',
@@ -699,7 +725,7 @@ function buildCard(item, clashMap, variant = 'focus') {
     ),
   );
 
-  if (!compact) {
+  if (variant === 'focus') {
     actions.append(
       el(
         'button',
@@ -723,11 +749,215 @@ function buildCard(item, clashMap, variant = 'focus') {
   return el(
     'article',
     {
-      class: `content-card ${compact ? 'card-compact' : 'card-focus'} status-${item.status}`,
+      class: `content-card ${variantClass} status-${item.status}`,
       dataset: { id: item.id, variant },
     },
     children,
   );
+}
+
+function buildGallery(items, clashMap) {
+  return el(
+    'div',
+    { class: 'content-gallery' },
+    items.map((item) => buildCard(item, clashMap, 'galeri')),
+  );
+}
+
+function buildTableActions(item) {
+  const nextStatus = STATUSES[STATUSES.indexOf(item.status) + 1] || null;
+  const actions = el('div', { class: 'table-actions' });
+
+  if (nextStatus) {
+    actions.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-advance',
+          dataset: { action: 'advance', id: item.id },
+          title: `Pindahkan ke ${STATUS_LABELS[nextStatus]}`,
+          'aria-label': `Lanjutkan ${item.title} ke ${STATUS_LABELS[nextStatus]}`,
+        },
+        `Lanjut ke ${STATUS_LABELS[nextStatus]} →`,
+      ),
+    );
+  }
+
+  if (item.status === 'published') {
+    actions.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-archive',
+          dataset: { action: 'archive', id: item.id },
+          'aria-label': `Arsipkan konten: ${item.title}`,
+          title: 'Pindahkan ke Arsip',
+        },
+        'Arsipkan',
+      ),
+    );
+  }
+
+  actions.append(
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-small',
+        dataset: { action: 'detail', id: item.id },
+        'aria-label': `Lihat detail: ${item.title}`,
+      },
+      'Detail',
+    ),
+  );
+
+  return actions;
+}
+
+function buildTable(items, clashMap) {
+  const table = el('table', { class: 'content-table content-table-studio' });
+  table.append(el('caption', { class: 'sr-only' }, 'Tabel konten studio'));
+
+  const headRow = el('tr');
+  const columns = [
+    ['Judul konten', 'col-title'],
+    ['Status', 'col-status'],
+    ['Tanggal', 'col-date'],
+    ['Progres', 'col-progress'],
+    ['Aksi', 'col-actions'],
+  ];
+  for (const [label, className] of columns) {
+    headRow.append(el('th', { scope: 'col', class: className }, label));
+  }
+  table.append(el('thead', {}, headRow));
+
+  const tbody = el('tbody');
+  for (const item of items) {
+    const clashCount = isClashing(item, clashMap) ? clashMap[item.targetDate] : 0;
+    const progress = getProgress(item.checklist);
+    const hasDate = isValidDateString(item.targetDate);
+    const archiveSuggested = shouldSuggestArchive(item);
+
+    const row = el('tr', {
+      class: `content-row status-${item.status}`,
+      dataset: { id: item.id },
+    });
+
+    const titleCell = el('th', {
+      scope: 'row',
+      class: 'table-title-cell',
+    });
+    titleCell.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'card-title table-title',
+          dataset: { action: 'detail', id: item.id },
+          'aria-label': `Lihat detail: ${item.title}`,
+        },
+        item.title,
+      ),
+      el('span', { class: 'table-sub' }, `${item.platform} · ${item.format}`),
+    );
+
+    const flags = el('span', { class: 'table-flags' });
+    if (clashCount >= 2) {
+      flags.append(
+        el(
+          'span',
+          {
+            class: 'tag tag-clash',
+            title: `${clashCount} konten aktif dijadwalkan di tanggal yang sama`,
+          },
+          `PADAT! ${clashCount}`,
+        ),
+      );
+    }
+    if (archiveSuggested) {
+      flags.append(
+        el(
+          'span',
+          {
+            class: 'tag tag-archive-suggest',
+            title: `Sudah ${ARCHIVE_SUGGEST_AFTER_DAYS}+ hari sejak tanggal tayang — siap dievaluasi lalu diarsipkan.`,
+          },
+          'Siap diarsipkan',
+        ),
+      );
+    }
+    if (flags.childElementCount > 0) {
+      titleCell.append(flags);
+    }
+    row.append(titleCell);
+
+    row.append(
+      el(
+        'td',
+        { dataset: { label: 'Status' } },
+        el(
+          'div',
+          { class: 'table-cell' },
+          el(
+            'span',
+            { class: `tag tag-status status-${item.status}` },
+            STATUS_LABELS[item.status],
+          ),
+        ),
+      ),
+    );
+
+    row.append(
+      el(
+        'td',
+        { dataset: { label: 'Tanggal' } },
+        el(
+          'div',
+          { class: 'table-cell' },
+          el(
+            'span',
+            {
+              class: `tag table-date-tag${hasDate ? '' : ' is-empty'}${clashCount >= 2 ? ' is-clash' : ''}`,
+            },
+            hasDate ? formatLongDate(item.targetDate) : 'Belum dijadwalkan',
+          ),
+        ),
+      ),
+    );
+
+    row.append(
+      el(
+        'td',
+        { dataset: { label: 'Progres' } },
+        el(
+          'div',
+          { class: 'table-cell table-progress' },
+          el(
+            'div',
+            { class: 'progress-meta' },
+            el('span', {}, 'Checklist'),
+            el('span', {}, `${progress.doneCount}/${progress.totalCount} · ${progress.percent}%`),
+          ),
+          buildProgressTrack(progress, `Progres checklist ${item.title}`),
+        ),
+      ),
+    );
+
+    row.append(
+      el(
+        'td',
+        { dataset: { label: 'Aksi' } },
+        el('div', { class: 'table-cell' }, buildTableActions(item)),
+      ),
+    );
+
+    tbody.append(row);
+  }
+
+  table.append(tbody);
+  return el('div', { class: 'table-shell' }, table);
 }
 
 function buildBoard(visibleItems, clashMap, isFiltering) {
@@ -885,8 +1115,9 @@ function renderContent() {
   }
 
   const clashMap = getClashMap(activeItems);
+  const effectiveView = getEffectiveView('studio');
 
-  if (state.view === 'board') {
+  if (effectiveView === 'papan') {
     const nodes = buildBoard(visibleItems, clashMap, filtering);
     els.contentArea.replaceChildren(...nodes);
     const nextBoard = els.contentArea.querySelector('.board-scroll');
@@ -894,6 +1125,10 @@ function renderContent() {
       nextBoard.scrollLeft = previousScrollLeft;
     }
     updateBoardHint();
+  } else if (effectiveView === 'tabel') {
+    els.contentArea.replaceChildren(buildTable(visibleItems, clashMap));
+  } else if (effectiveView === 'galeri') {
+    els.contentArea.replaceChildren(buildGallery(visibleItems, clashMap));
   } else {
     const list = el(
       'div',
@@ -947,7 +1182,7 @@ function buildArchiveEmpty({ filtered }) {
   );
 }
 
-function buildArchiveCard(item) {
+function buildArchiveCard(item, variant = 'focus') {
   const progress = getProgress(item.checklist);
   const hasDate = isValidDateString(item.targetDate);
 
@@ -1031,10 +1266,169 @@ function buildArchiveCard(item) {
     ),
   );
 
-  return el('article', { class: 'archive-card', dataset: { id: item.id } }, children);
+  return el(
+    'article',
+    {
+      class: `archive-card${variant === 'galeri' ? ' is-galeri' : ''}`,
+      dataset: { id: item.id, variant },
+    },
+    children,
+  );
 }
 
-function buildArchiveSessions(archivedItems) {
+function buildArchiveTableActions(item) {
+  const actions = el('div', { class: 'table-actions' });
+  actions.append(
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-small',
+        dataset: { action: 'detail', id: item.id },
+        'aria-label': `Lihat detail: ${item.title}`,
+      },
+      'Detail',
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-small btn-ink',
+        dataset: { action: 'restore', id: item.id },
+        'aria-label': `Kembalikan ke Studio: ${item.title}`,
+      },
+      'Kembalikan ke Studio',
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-small btn-danger',
+        dataset: { action: 'delete', id: item.id },
+        'aria-label': `Hapus dari arsip: ${item.title}`,
+      },
+      'Hapus',
+    ),
+  );
+  return actions;
+}
+
+function buildArchiveTable(items) {
+  const table = el('table', { class: 'content-table content-table-archive' });
+  table.append(el('caption', { class: 'sr-only' }, 'Tabel konten arsip'));
+
+  const headRow = el('tr');
+  const columns = [
+    ['Judul konten', 'col-title'],
+    ['Diarsipkan', 'col-archived'],
+    ['Terbit', 'col-published'],
+    ['Progres', 'col-progress'],
+    ['Aksi', 'col-actions'],
+  ];
+  for (const [label, className] of columns) {
+    headRow.append(el('th', { scope: 'col', class: className }, label));
+  }
+  table.append(el('thead', {}, headRow));
+
+  const tbody = el('tbody');
+  for (const item of items) {
+    const progress = getProgress(item.checklist);
+    const hasDate = isValidDateString(item.targetDate);
+    const hook = typeof item.hook === 'string' ? item.hook.trim() : '';
+
+    const row = el('tr', {
+      class: 'content-row archive-row status-published',
+      dataset: { id: item.id },
+    });
+
+    const titleCell = el('th', { scope: 'row', class: 'table-title-cell' });
+    titleCell.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'card-title table-title',
+          dataset: { action: 'detail', id: item.id },
+          'aria-label': `Lihat detail: ${item.title}`,
+        },
+        item.title,
+      ),
+      el('span', { class: 'table-sub' }, `${item.platform} · ${item.format}`),
+    );
+    if (hook !== '') {
+      titleCell.append(el('span', { class: 'table-hook' }, `“${hook}”`));
+    }
+    titleCell.append(
+      el(
+        'span',
+        { class: 'table-flags' },
+        el('span', { class: 'tag tag-archived' }, 'Arsip'),
+      ),
+    );
+    row.append(titleCell);
+
+    row.append(
+      el(
+        'td',
+        { dataset: { label: 'Diarsipkan' } },
+        el(
+          'div',
+          { class: 'table-cell table-date-text' },
+          formatArchiveDate(item.archivedAt),
+        ),
+      ),
+    );
+
+    row.append(
+      el(
+        'td',
+        { dataset: { label: 'Terbit' } },
+        el(
+          'div',
+          { class: 'table-cell' },
+          el(
+            'span',
+            { class: `tag table-date-tag${hasDate ? '' : ' is-empty'}` },
+            hasDate ? formatLongDate(item.targetDate) : 'Belum dijadwalkan',
+          ),
+        ),
+      ),
+    );
+
+    row.append(
+      el(
+        'td',
+        { dataset: { label: 'Progres' } },
+        el(
+          'div',
+          { class: 'table-cell table-progress' },
+          el(
+            'div',
+            { class: 'progress-meta' },
+            el('span', {}, 'Checklist'),
+            el('span', {}, `${progress.doneCount}/${progress.totalCount} · ${progress.percent}%`),
+          ),
+          buildProgressTrack(progress, `Progres checklist ${item.title}`),
+        ),
+      ),
+    );
+
+    row.append(
+      el(
+        'td',
+        { dataset: { label: 'Aksi' } },
+        el('div', { class: 'table-cell' }, buildArchiveTableActions(item)),
+      ),
+    );
+
+    tbody.append(row);
+  }
+
+  table.append(tbody);
+  return el('div', { class: 'table-shell' }, table);
+}
+
+function buildArchiveSessions(archivedItems, view = 'focus') {
   const groups = new Map();
 
   for (const item of archivedItems) {
@@ -1068,11 +1462,17 @@ function buildArchiveSessions(archivedItems) {
             `${group.items.length} konten`,
           ),
         ),
-        el(
-          'div',
-          { class: 'archive-session-list' },
-          group.items.map((item) => buildArchiveCard(item)),
-        ),
+        view === 'tabel'
+          ? el(
+              'div',
+              { class: 'archive-session-table' },
+              buildArchiveTable(group.items),
+            )
+          : el(
+              'div',
+              { class: `archive-session-list${view === 'galeri' ? ' is-galeri' : ''}` },
+              group.items.map((item) => buildArchiveCard(item, view)),
+            ),
       ),
     );
   }
@@ -1107,7 +1507,9 @@ function renderArchive() {
     return;
   }
 
-  els.archiveContent.replaceChildren(buildArchiveSessions(filtered));
+  els.archiveContent.replaceChildren(
+    buildArchiveSessions(filtered, getEffectiveView('archive')),
+  );
 }
 
 function updateFloatingTop() {
@@ -2063,7 +2465,7 @@ function bindEvents() {
   for (const button of els.viewButtons) {
     button.addEventListener('click', () => {
       const nextView = button.dataset.view;
-      if (nextView !== 'board' && nextView !== 'list') {
+      if (!VIEW_MODES.includes(nextView)) {
         return;
       }
       if (state.view === nextView) {
@@ -2071,8 +2473,13 @@ function bindEvents() {
       }
 
       state.view = nextView;
+      saveViewPreference(nextView);
       renderViewSwitch();
-      renderContent();
+      if (state.page === 'archive') {
+        renderArchive();
+      } else {
+        renderContent();
+      }
     });
   }
 
@@ -2150,8 +2557,8 @@ function bindEvents() {
 function init() {
   populateSelects();
 
-  // v0.3: Fokus jadi tampilan default; Papan tetap tersedia sebagai ikhtisar.
-  state.view = 'list';
+  // v0.4: Fokus jadi tampilan default; preferensi terakhir diingat lintas reload.
+  state.view = loadViewPreference();
   state.page = 'studio';
 
   bindEvents();

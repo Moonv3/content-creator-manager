@@ -1,0 +1,13 @@
+project_id = "content-creator-manager"
+
+[api]
+enabled = true
+
+[functions.oauth-start]
+verify_jwt = false
+
+[functions.oauth-callback]
+verify_jwt = false
+
+[functions.sync-metrics]
+verify_jwt = false

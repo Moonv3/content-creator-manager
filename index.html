@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Content Creator Manager bergaya Neo-Brutalism + Zine Studio. Kelola ide, produksi, checklist, dan jadwal tayang konten langsung di browser.">
+  <meta name="theme-color" content="#FAF7F0">
+  <title>Studio Konten — Content Creator Manager</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#studio-board">Lewati ke daftar konten</a>
+
+  <div class="page-shell">
+    <header class="masthead">
+      <div class="issue-strip">
+        <span>EDISI LOKAL // CONTENT CREATOR MANAGER</span>
+        <span id="issue-date">ZINE STUDIO</span>
+        <span>NO BACKEND, NO DRAMA</span>
+      </div>
+
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> ZINE STUDIO UNTUK KREATOR</p>
+          <h1 class="hero-title">
+            <span class="hero-title-top">STUDIO</span>
+            <span class="hero-title-bottom"><span class="highlight">KONTEN</span></span>
+          </h1>
+          <p class="hero-desc">Satu meja kerja buat ide mentah, skrip, produksi, sampai hari tayang. Semua rapi di browser kamu sendiri.</p>
+          <ul class="hero-meta" aria-label="Keunggulan aplikasi">
+            <li>100% LOKAL</li>
+            <li>CHECKLIST PRODUKSI</li>
+            <li>DETEKTOR JADWAL PADAT</li>
+          </ul>
+        </div>
+
+        <aside class="hero-card" aria-label="Mulai cepat">
+          <span class="tape tape-top" aria-hidden="true"></span>
+          <p class="hero-card-kicker">MULAI DARI IDE MENTAH</p>
+          <p class="hero-card-title">Tulis. Produksi. Tayang.</p>
+          <p class="hero-card-copy">Catat ide, pecah jadi checklist, atur tanggal, dan biarkan bentrok jadwal ketahuan lebih awal.</p>
+          <button id="btn-add-content" class="btn btn-ink btn-hero" type="button">
+            <span class="btn-plus" aria-hidden="true">+</span> Tambah Konten Baru
+          </button>
+          <p class="hero-card-foot"><span aria-hidden="true">★</span> Data tersimpan di browser kamu</p>
+        </aside>
+      </div>
+    </header>
+
+    <main id="main-content">
+      <section class="section summary-section" aria-labelledby="summary-title">
+        <div class="section-heading">
+          <span class="section-index" aria-hidden="true">01</span>
+          <h2 id="summary-title">Ringkasan Studio</h2>
+          <p class="section-note">Klik kartu untuk menyaring cepat</p>
+        </div>
+
+        <div class="summary-grid" id="summary-grid">
+          <button class="summary-card summary-idea" type="button" data-summary="idea" aria-pressed="false">
+            <span class="summary-top"><span class="summary-label">Idea</span><span class="summary-flag">Aktif</span></span>
+            <span class="summary-number" data-summary-count="idea">0</span>
+            <span class="summary-unit">konten</span>
+          </button>
+          <button class="summary-card summary-scripting" type="button" data-summary="scripting" aria-pressed="false">
+            <span class="summary-top"><span class="summary-label">Scripting</span><span class="summary-flag">Aktif</span></span>
+            <span class="summary-number" data-summary-count="scripting">0</span>
+            <span class="summary-unit">konten</span>
+          </button>
+          <button class="summary-card summary-production" type="button" data-summary="production" aria-pressed="false">
+            <span class="summary-top"><span class="summary-label">Production</span><span class="summary-flag">Aktif</span></span>
+            <span class="summary-number" data-summary-count="production">0</span>
+            <span class="summary-unit">konten</span>
+          </button>
+          <button class="summary-card summary-ready" type="button" data-summary="ready" aria-pressed="false">
+            <span class="summary-top"><span class="summary-label">Ready</span><span class="summary-flag">Aktif</span></span>
+            <span class="summary-number" data-summary-count="ready">0</span>
+            <span class="summary-unit">konten</span>
+          </button>
+          <button class="summary-card summary-published" type="button" data-summary="published" aria-pressed="false">
+            <span class="summary-top"><span class="summary-label">Published</span><span class="summary-flag">Aktif</span></span>
+            <span class="summary-number" data-summary-count="published">0</span>
+            <span class="summary-unit">konten</span>
+          </button>
+          <button class="summary-card summary-clash" type="button" data-summary="clash" aria-pressed="false">
+            <span class="summary-top"><span class="summary-label">Tanggal Padat</span><span class="summary-flag">Aktif</span></span>
+            <span class="summary-number" data-summary-count="clash">0</span>
+            <span class="summary-unit">tanggal bentrok</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="section toolbar-section" aria-labelledby="toolbar-title">
+        <div class="toolbar-card">
+          <span class="panel-tag" aria-hidden="true">CARI &amp; SARING</span>
+          <div class="toolbar-top">
+            <div class="toolbar-title-wrap">
+              <h2 id="toolbar-title">Meja Kerja</h2>
+              <p class="result-count" id="result-count" role="status" aria-live="polite">Memuat konten…</p>
+            </div>
+            <div class="view-switch" role="group" aria-label="Mode tampilan">
+              <button type="button" class="view-btn" data-view="board" aria-pressed="true">Papan</button>
+              <button type="button" class="view-btn" data-view="list" aria-pressed="false">Daftar</button>
+            </div>
+          </div>
+
+          <form id="filter-form" class="filter-grid" role="search" aria-label="Filter konten">
+            <div class="field field-search">
+              <label for="filter-search">Cari kata kunci</label>
+              <input id="filter-search" name="search" type="search" placeholder="Judul, hook, atau catatan..." autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="filter-status">Status</label>
+              <select id="filter-status" name="status">
+                <option value="">Semua status</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="filter-platform">Platform</label>
+              <select id="filter-platform" name="platform">
+                <option value="">Semua platform</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="filter-format">Format</label>
+              <select id="filter-format" name="format">
+                <option value="">Semua format</option>
+              </select>
+            </div>
+            <label class="clash-toggle" for="filter-clash">
+              <input id="filter-clash" name="clashOnly" type="checkbox">
+              <span class="clash-toggle-box" aria-hidden="true"></span>
+              <span>Hanya jadwal padat</span>
+            </label>
+            <button id="filter-reset" class="btn btn-reset" type="reset">Reset</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="section board-section" id="studio-board" aria-label="Konten studio" tabindex="-1">
+        <div id="content-area"></div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p><strong>STUDIO KONTEN</strong> — Content Creator Manager</p>
+      <p>Dibuat lokal di browser. Tidak ada server, tidak ada akun.</p>
+    </footer>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+  <dialog id="content-dialog" class="modal" aria-labelledby="content-dialog-title">
+    <div class="modal-card">
+      <header class="modal-head modal-head-yellow">
+        <div>
+          <p class="modal-kicker" id="content-dialog-kicker">FORM // KONTEN BARU</p>
+          <h2 id="content-dialog-title">Tulis Konten</h2>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Tutup form">×</button>
+      </header>
+
+      <form id="content-form" class="content-form" novalidate>
+        <div class="modal-body">
+          <p id="form-general-error" class="form-general-error" role="alert" hidden></p>
+
+          <div class="form-grid">
+            <div class="field field-full">
+              <label for="field-title">Judul konten <span class="req" aria-hidden="true">*</span></label>
+              <input id="field-title" name="title" type="text" maxlength="140" autocomplete="off" required aria-describedby="error-title">
+              <p class="field-error" id="error-title" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="field-platform">Platform <span class="req" aria-hidden="true">*</span></label>
+              <select id="field-platform" name="platform" required aria-describedby="error-platform"></select>
+              <p class="field-error" id="error-platform" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="field-format">Format <span class="req" aria-hidden="true">*</span></label>
+              <select id="field-format" name="format" required aria-describedby="error-format"></select>
+              <p class="field-error" id="error-format" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="field-status">Status pipeline <span class="req" aria-hidden="true">*</span></label>
+              <select id="field-status" name="status" required aria-describedby="hint-status error-status"></select>
+              <p class="field-hint" id="hint-status">Ready &amp; Published wajib punya tanggal target.</p>
+              <p class="field-error" id="error-status" hidden></p>
+            </div>
+
+            <div class="field">
+              <label for="field-targetDate">Tanggal target</label>
+              <input id="field-targetDate" name="targetDate" type="date" aria-describedby="hint-targetDate error-targetDate">
+              <p class="field-hint" id="hint-targetDate">Format YYYY-MM-DD. Boleh kosong untuk Idea.</p>
+              <p class="field-error" id="error-targetDate" hidden></p>
+            </div>
+
+            <div class="field field-full">
+              <div class="label-row">
+                <label for="field-hook">Hook pembuka</label>
+                <span class="char-count" id="hook-counter">0/200</span>
+              </div>
+              <textarea id="field-hook" name="hook" rows="3" maxlength="200" placeholder="Satu kalimat pembuka yang bikin orang berhenti scroll..." aria-describedby="error-hook"></textarea>
+              <p class="field-error" id="error-hook" hidden></p>
+            </div>
+
+            <div class="field field-full">
+              <label for="field-audience">Target audiens</label>
+              <input id="field-audience" name="audience" type="text" placeholder="Mis. kreator pemula, editor video, UMKM kuliner..." autocomplete="off" aria-describedby="error-audience">
+              <p class="field-error" id="error-audience" hidden></p>
+            </div>
+
+            <div class="field field-full">
+              <label for="field-notes">Catatan produksi</label>
+              <textarea id="field-notes" name="notes" rows="3" placeholder="Ide eksekusi, referensi, atau pengingat penting..." aria-describedby="error-notes"></textarea>
+              <p class="field-error" id="error-notes" hidden></p>
+            </div>
+          </div>
+
+          <p class="form-note">Checklist produksi bisa ditambah, dicentang, dan dihapus langsung dari kartu konten setelah disimpan.</p>
+        </div>
+
+        <footer class="modal-actions">
+          <button type="button" class="btn" data-close-dialog>Batal</button>
+          <button type="submit" class="btn btn-ink" id="content-submit-btn">
+            <span id="content-submit-label">Simpan Konten</span> <span aria-hidden="true">→</span>
+          </button>
+        </footer>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="detail-dialog" class="modal" aria-labelledby="detail-dialog-title">
+    <div class="modal-card modal-card-detail">
+      <header class="modal-head modal-head-sky">
+        <div>
+          <p class="modal-kicker">LIHAT // DETAIL KONTEN</p>
+          <h2 id="detail-dialog-title">Detail Konten</h2>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Tutup detail">×</button>
+      </header>
+      <div class="modal-body" id="detail-body"></div>
+      <footer class="modal-actions">
+        <button type="button" class="btn" data-close-dialog>Tutup</button>
+        <button type="button" class="btn btn-ink" id="detail-edit-btn">Edit Konten</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="modal modal-small" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-desc">
+    <div class="modal-card">
+      <header class="modal-head modal-head-coral">
+        <div>
+          <p class="modal-kicker">KONFIRMASI // HAPUS</p>
+          <h2 id="confirm-dialog-title">Hapus Konten?</h2>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Batal hapus">×</button>
+      </header>
+      <div class="modal-body confirm-body">
+        <p id="confirm-dialog-desc">Konten ini akan dihapus permanen dari studio lokalmu.</p>
+        <p class="confirm-title" id="confirm-item-title"></p>
+      </div>
+      <footer class="modal-actions">
+        <button type="button" class="btn" data-close-dialog>Batal</button>
+        <button type="button" class="btn btn-danger-solid" id="confirm-delete-btn">Ya, Hapus</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <noscript>
+    <div class="noscript-warning">Aplikasi ini membutuhkan JavaScript untuk berjalan. Aktifkan JavaScript di browser kamu, lalu muat ulang halaman.</div>
+  </noscript>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

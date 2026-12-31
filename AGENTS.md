@@ -10,3 +10,4 @@
 8. Hanya item `published` yang boleh diarsipkan; item arsip tidak boleh tampil di Studio, tidak dihitung Ringkasan Studio, dan tidak ikut deteksi *clash*. Restore mengembalikan item ke status `published` dengan `archivedAt: null`.
 9. Setiap perubahan bentuk data wajib menaikkan `SCHEMA_VERSION`, menyediakan migrasi non-destruktif dari versi sebelumnya, dan mempertahankan pemulihan aman ke data contoh untuk payload rusak/tidak valid.
 10. Tombol/floating control tidak boleh menutupi kredit footer; hormati `prefers-reduced-motion` dan pastikan target sentuh ≥ 44px.
+11. Snapshot metrik tervalidasi (bilangan bulat dalam rentang, tanggal valid dan unik per item); ekspor/impor JSON memakai versi skema terbaru, menolak payload tidak valid tanpa mengubah data, dan tidak menyertakan preferensi tampilan (`content-creator-manager:prefs`).

@@ -35,12 +35,25 @@ Aplikasi web manajemen produksi konten untuk kreator yang dikemas dengan gaya vi
 - `notes`: string catatan produksi singkat (opsional)
 - `createdAt`: string ISO timestamp
 - `archivedAt`: string ISO timestamp atau `null` (v0.3; hanya boleh terisi untuk item berstatus `published`)
+- `metricSnapshots`: array snapshot metrik `{ id, date, views, likes, comments }` (v0.4; default `[]`, lihat 3.3)
+- `evaluation`: string catatan evaluasi (v0.4; default `""`, maks. 1000 karakter)
+- `revenue`: bilangan bulat Rupiah (v0.4; default `0`, rentang 0–1.000.000.000.000)
+- `revenueNote`: string catatan monetisasi (v0.4; default `""`, maks. 200 karakter)
 
-### 3.2 Skema Penyimpanan (`localStorage`)
-- Key: `content-creator-manager:state`, isi `{ "version": 2, "items": ContentItem[] }`.
-- `SCHEMA_VERSION = 2` (v0.3). Data contoh bawaan: 6 konten aktif dengan `archivedAt: null`.
-- **Migrasi v1 → v2 (non-destruktif):** payload `version: 1` yang seluruh itemnya valid dinormalisasi dengan menambahkan `archivedAt: null`, disimpan ulang sebagai versi 2, lalu aplikasi menampilkan toast info (`sumber: 'migrated'`). Isi konten tidak diubah.
-- **Pemulihan aman:** payload rusak, versi tidak dikenal, item tidak valid, atau `archivedAt` tidak valid / melekat pada item non-`published` dikembalikan ke 6 data contoh v2 (`sumber: 'recovered'`) dengan toast peringatan.
+### 3.2 Skema Penyimpanan (`localStorage`) & Cadangan
+- Key: `content-creator-manager:state`, isi `{ "version": 3, "items": ContentItem[] }`.
+- `SCHEMA_VERSION = 3` (v0.4). Data contoh bawaan: 6 konten aktif dengan `archivedAt: null` dan field tracker default (`metricSnapshots: []`, `evaluation: ""`, `revenue: 0`, `revenueNote: ""`).
+- **Migrasi v1/v2 → v3 (non-destruktif):** payload `version: 1` atau `2` yang seluruh itemnya valid dinormalisasi dengan menambahkan field tracker default (dan `archivedAt: null` untuk v1), disimpan ulang sebagai versi 3, lalu aplikasi menampilkan toast info `Data lokal diperbarui ke format v0.4. Semua konten tetap aman.` (`sumber: 'migrated'`). Isi konten tidak diubah.
+- **Pemulihan aman:** payload rusak, versi tidak dikenal, item tidak valid, atau field v3 bertipe tidak valid dikembalikan ke 6 data contoh v3 (`sumber: 'recovered'`) dengan toast peringatan. `saveContent` menolak data yang tidak valid.
+- **Preferensi tampilan** disimpan terpisah di key `content-creator-manager:prefs` (`{ "view": "focus" | "galeri" | "tabel" | "papan" }`) dan tidak termasuk payload cadangan.
+- **Payload cadangan JSON:** `{ "app": "content-creator-manager", "version": 3, "exportedAt": "<ISO>", "items": ContentItem[] }`; nama file `content-creator-manager-backup-YYYYMMDD.json`.
+
+### 3.3 Snapshot Metrik (`MetricSnapshot`)
+- `id`: string unik di dalam item (dibuat otomatis dengan awalan `metric-`).
+- `date`: string `YYYY-MM-DD` yang merupakan tanggal kalender valid; boleh tanggal masa depan; **unik per item**.
+- `views`, `likes`, `comments`: bilangan bulat 0–1.000.000.000 (`MAX_METRIC_VALUE`).
+- Validasi: `metricSnapshots` wajib array; tiap entri valid; `id` unik; tanggal unik (duplikat ditolak dengan pesan "Tanggal snapshot metrik ke-N duplikat.").
+- **Snapshot terbaru** = entri dengan `date` paling akhir (bukan berdasarkan urutan input); snapshot sebelumnya = terbaru kedua.
 
 ## 4. Aturan Bisnis & Logika Inti
 1. **Validasi Input:**
@@ -65,12 +78,30 @@ Aplikasi web manajemen produksi konten untuk kreator yang dikemas dengan gaya vi
    - `Kembalikan ke Studio` mengosongkan `archivedAt` (`null`) dan mempertahankan status `published`.
    - **Saran arsip:** item `published` dengan `targetDate` valid dan sudah lewat **≥ 30 hari** (`ARCHIVE_SUGGEST_AFTER_DAYS = 30`) mendapat tag/banner "Siap diarsipkan"; saran bersifat informatif dan tidak mengarsipkan otomatis.
    - Halaman **Arsip** mengelompokkan item arsip ke dalam sesi bulanan berdasarkan `archivedAt` (`Sesi Arsip // <Bulan Tahun>`), dengan pencarian `title`/`hook`/`notes` serta filter platform dan format, ringkasan arsip (total arsip, jumlah sesi, catatan pengecualian), aksi Detail, Kembalikan ke Studio, dan Hapus dengan konfirmasi.
+7. **Tracker & Evaluasi (v0.4):**
+   - Snapshot metrik dicatat manual lewat form di panel Tracker & Evaluasi pada dialog Detail (berlaku untuk item aktif maupun arsip). `views` wajib; `likes`/`komentar` kosong dianggap 0; tanggal default hari ini (waktu lokal); tanggal duplikat, angka negatif/desimal, atau tanggal tidak valid ditolak dengan pesan inline.
+   - Snapshot dapat dihapus satu per satu. Metrik terbaru = snapshot dengan tanggal paling akhir; delta = `terbaru − sebelumnya` untuk views, likes, dan komentar dan ditampilkan dengan tanda `+`/`−` (dengan satu snapshot hanya catatan bahwa belum ada pembanding).
+   - **Tingkat interaksi** = `(likes + komentar) / views × 100`, dibulatkan 1 desimal, `0%` bila `views = 0`.
+   - Evaluasi bebas teks maks. 1000 karakter; pendapatan berupa bilangan bulat Rupiah 0–1.000.000.000.000; catatan monetisasi maks. 200 karakter. Ketiganya dipertahankan saat konten diedit atau diarsipkan.
+8. **Laporan (v0.4):**
+   - Sumber: seluruh item Studio + Arsip; tiap item diwakili snapshot terbarunya (atau dianggap belum terukur bila tidak punya snapshot).
+   - Agregat: total views/likes/komentar = jumlah metrik terbaru item terukur; tingkat interaksi = `(total likes + total komentar) / total views × 100` (1 desimal, `0%` bila views 0); total pendapatan = jumlah `revenue` seluruh item; konten terukur = jumlah item dengan ≥ 1 snapshot; snapshot tercatat = jumlah seluruh snapshot; konten berpendaratan = jumlah item dengan `revenue > 0`.
+   - Tabel **per platform**: kolom Platform, Konten terukur (`x/y`), Views, Likes, Komentar, Interaksi, Pendapatan; urut Views menurun → Pendapatan menurun → nama platform; baris **Total** di `tfoot`.
+   - Tabel **per konten**: kolom Judul konten (dengan status + badge `Arsip` bila relevan), Snapshot (tanggal terbaru / `Belum ada`), Views, Likes, Komentar, Interaksi, Pendapatan, Evaluasi (ringkas maks. 90 karakter); urut Views menurun → Pendapatan menurun → judul; klik judul membuka Detail & tracker.
+   - Tab **Laporan** menampilkan hitungan konten terukur; bila belum ada konten sama sekali tampil empty state dengan tombol tambah konten.
+9. **Ekspor/Impor JSON (v0.4):**
+   - **Ekspor** menyusun payload v3 (`buildExportPayload`) lalu mengunduh `content-creator-manager-backup-YYYYMMDD.json`; preferensi tampilan tidak ikut diekspor.
+   - **Impor** menerima payload v1–v3 maupun array item langsung. Validasi penuh dilakukan sebelum dialog konfirmasi (`Ganti Semua Data?`); JSON rusak, aplikasi asing, versi tidak didukung, atau item/snapshot tidak valid ditolak dengan toast error tanpa mengubah data.
+   - Konfirmasi impor mengganti seluruh data dengan payload ternormalisasi v3, merender ulang semua tampilan (termasuk Laporan), dan tidak mengubah `content-creator-manager:prefs`. Impor payload v1/v2 memakai toast migrasi `Cadangan versi lama dimigrasikan ke format v0.4: N konten dimuat.`.
 
 ## 5. Penanganan *Edge Case*
 - **Belum ada konten:** Tampilkan *empty state* bergaya *zine studio* dengan tombol tambah konten pertama.
 - **Checklist kosong:** Tampilkan `0/0` (0%) tanpa error pembagian nol (`NaN`).
 - **Status dipindah ke `ready`/`published` tanpa tanggal:** Tolak perubahan status dan tampilkan pesan singkat agar pengguna mengisi `targetDate` terlebih dahulu.
 - **Data `localStorage` rusak:** Jika gagal `JSON.parse`, kembalikan ke state awal aman (atau data contoh bawaan) tanpa membuat aplikasi *crash*.
+- **Belum ada metrik/tracker:** Kartu tanpa snapshot & pendapatan tidak menampilkan strip metrik; sel tabel menampilkan `Belum ada metrik` / `—`; kartu statistik tracker menampilkan `—`; tingkat interaksi `0%` saat views 0; delta hanya catatan bila baru satu snapshot; Laporan menampilkan empty state saat 0 konten dan catatan "Belum ada snapshot metrik…" saat belum ada snapshot. Semua perhitungan aman dari `NaN`.
+- **Snapshot ganda/tidak valid:** Tanggal snapshot duplikat, angka negatif/desimal/di atas batas, atau tanggal tidak valid ditolak secara inline (`role="alert"`, `aria-invalid`, fokus ke field) dan tidak tersimpan.
+- **Ekspor/impor gagal:** File rusak, aplikasi asing, versi tidak didukung, atau item/snapshot invalid ditolak dengan toast error; data yang ada tidak berubah. Batal/Esc pada dialog impor juga tidak mengubah data.
 
 ## 6. Identitas Visual & Aturan Tambahan (v0.2)
 - **Pinggir Zine (*Margin Collage*):** Elemen dekoratif lokal (stempel bundar, catatan lakban, *starburst*, barcode, nomor halaman, penanda potong) hanya tampil di *gutter* kiri-kanan halaman pada layar sangat lebar:
@@ -89,14 +120,36 @@ Aplikasi web manajemen produksi konten untuk kreator yang dikemas dengan gaya vi
 - **Ringkasan Studio:** 6 kartu; 3 kolom × 2 baris pada ≤ 1500px, 6 sejajar hanya di layar lebar, tetap ikon SVG, ghost `01–06`, satuan jenaka, stempel `AMAN`/`PADAT!`. Angka hanya menghitung item aktif.
 - **Kembali ke atas:** tombol statis di akhir halaman sebelum footer (`href="#top"`, target sentuh ≥ 44px) + tombol melayang yang muncul setelah scroll jauh dan otomatis bersembunyi saat footer terlihat agar tidak menutupi kredit.
 - **Fokus & aksesibilitas:** skip link ke `#main-content`, fokus dialog dikembalikan ke pemicu saat ditutup, `prefers-reduced-motion` menonaktifkan animasi/scroll halus.
-- **Ditunda:** tracker metrik/views/likes/comments, catatan evaluasi, monetisasi, ekspor/impor JSON (rencana v0.4 "Tracker & Evaluasi"); SFX/micro-interaction opt-in (rencana v0.5 "Zine Hidup"); Web3 (eksperimen terpisah).
+- **Ditunda:** SFX/micro-interaction opt-in (rencana v0.5 "Zine Hidup"); Web3 (eksperimen terpisah). Tracker metrik, catatan evaluasi, monetisasi, laporan, serta ekspor/impor JSON sudah tersedia sejak v0.4 (Bagian 9).
 
 ## 8. Mode Tampilan Explorer (v0.4 — Fase 7)
 - **Empat mode Studio** (ala Windows Explorer) di *toolbar* Meja Kerja: **Fokus** (default), **Galeri**, **Tabel**, **Papan**. Tiap tombol mode memakai `aria-pressed` di dalam grup `role="group"` berlabel.
   - **Fokus:** tampilan kartu lebar v0.3, tidak berubah (termasuk *checklist* inline, Edit, Hapus).
   - **Galeri:** grid kartu 2 kolom dan 3 kolom pada ≥ 1280px; tiap kartu memuat blok warna status (garis atas) & platform, judul, *hook*, format + tanggal, progres *checklist*, badge bentrok/saran arsip, serta aksi utama (Lanjut/Arsipkan) + Detail. Tanpa *checklist* inline, Edit, atau Hapus (lewat dialog Detail).
-  - **Tabel:** baris padat dengan kolom **Judul konten** (judul + `platform · format` + hook + badge), **Status**, **Tanggal**, **Progres**, dan **Aksi** (Lanjut/Arsipkan + Detail). Di ≤ 640px header disembunyikan secara visual dan tiap baris menjadi kartu label–nilai (`data-label`).
-  - **Papan:** tampilan Papan ringkas v0.3 (5 kolom, kartu ringkas, maks. 6 kartu + `+N lainnya`).
-- **Arsip:** memakai mode yang sama (Fokus, Galeri, Tabel) agar berkesinambungan dengan Studio; **Papan tidak tersedia di Arsip** — bila preferensi sedang `papan`, Arsip merender **Tabel** dan tombol Tabel ditandai aktif tanpa menimpa preferensi. Tabel arsip memuat kolom Judul konten (+ hook), Diarsipkan, Terbit, Progres, dan Aksi (Detail, Kembalikan ke Studio, Hapus) dan tetap dikelompokkan per sesi bulanan. Galeri arsip memakai kartu sesi yang sama dengan penanda varian `galeri`.
+  - **Tabel:** baris padat dengan 7 kolom: **Judul konten** (judul + `platform · format` + hook + badge), **Status**, **Tanggal**, **Progres**, **Metrik** (views/likes/komentar terbaru + tanggal snapshot atau `Belum ada metrik`), **Pendapatan** (Rupiah atau `—`), dan **Aksi** (Lanjut/Arsipkan + Detail). Di ≤ 640px header disembunyikan secara visual dan tiap baris menjadi kartu label–nilai (`data-label` termasuk `Metrik` dan `Pendapatan`).
+  - **Papan:** tampilan Papan ringkas v0.3 (5 kolom, kartu ringkas, maks. 6 kartu + `+N lainnya`). Kartu ringkas tidak menampilkan strip metrik.
+- **Arsip:** memakai mode yang sama (Fokus, Galeri, Tabel) agar berkesinambungan dengan Studio; **Papan tidak tersedia di Arsip** — bila preferensi sedang `papan`, Arsip merender **Tabel** dan tombol Tabel ditandai aktif tanpa menimpa preferensi. Tabel arsip memuat 7 kolom: Judul konten (+ hook), Diarsipkan, Terbit, Progres, **Metrik**, **Pendapatan**, dan Aksi (Detail, Kembalikan ke Studio, Hapus), tetap dikelompokkan per sesi bulanan. Galeri arsip memakai kartu sesi yang sama dengan penanda varian `galeri`.
+- **Strip metrik di kartu:** kartu Fokus dan Galeri Studio maupun Arsip menampilkan strip chip metrik (views, likes, komentar, tanggal snapshot, dan chip pendapatan bila > 0) hanya jika item punya minimal satu snapshot atau pendapatan > 0.
 - **Preferensi view:** disimpan di key terpisah `content-creator-manager:prefs` berisi `{ "view": "focus" | "galeri" | "tabel" | "papan" }` (tidak mengubah skema konten). Nilai rusak/tidak dikenal kembali ke `focus`; nilai lama `list` → `focus` dan `board` → `papan`. Memilih mode di Studio atau Arsip langsung memperbarui preferensi dan kedua switcher.
-- **Kolom Metrik/Pendapatan** di Tabel serta strip metrik di kartu menjadi bagian Fase 8 (Bagian 9).
+
+## 9. Tracker, Evaluasi, Laporan & Cadangan (v0.4 — Fase 8)
+- **Skema v3:** lihat Bagian 3.1–3.3. Semua field tracker bersifat bagian dari item konten sehingga ikut tersimpan, dimigrasikan, dan diekspor.
+- **Panel Tracker & Evaluasi** berada di dialog Detail setelah checklist, tersedia untuk item Studio maupun Arsip (checklist arsip tetap terkunci, tombol Edit arsip tetap tersembunyi):
+  - **Kartu statistik:** Views terbaru, Likes, Komentar, Interaksi (atau `—` bila belum ada snapshot) + baris delta terhadap snapshot sebelumnya.
+  - **Form snapshot:** Tanggal (default hari ini, waktu lokal), Views (wajib), Likes, Komentar; validasi bilangan bulat 0–1.000.000.000; tanggal duplikat ditolak. Menyimpan menampilkan toast `Snapshot metrik <tanggal> dicatat.`, mengosongkan views/likes/komentar, dan mengembalikan tanggal ke hari ini.
+  - **Daftar snapshot:** terbaru → terlama; entri teratas bertanda badge `Terbaru`; tiap entri punya tombol Hapus (toast `Snapshot metrik <tanggal> dihapus.`).
+  - **Form evaluasi:** textarea maks. 1000 karakter dengan counter `n/1000`; simpan → toast `Catatan evaluasi disimpan.`.
+  - **Form monetisasi:** pendapatan (bilangan bulat Rupiah 0–1.000.000.000.000) + catatan maks. 200 karakter; simpan → toast `Data monetisasi disimpan.`.
+  - Setelah tiap aksi, dialog Detail dirender ulang di tempat (tetap terbuka, posisi scroll dan fokus dipertahankan) dan seluruh tampilan lain (kartu, tabel, tab, Laporan) ikut diperbarui.
+  - Validasi gagal: pesan inline `role="alert"` + `aria-invalid="true"` + fokus ke field bermasalah; data tidak berubah.
+- **Form Edit** menyalin `metricSnapshots` (kloning), `evaluation`, `revenue`, dan `revenueNote` dari item lama sehingga tidak menghilangkan data tracker.
+- **Halaman Laporan:** tab workspace ketiga `Laporan` (kicker `RAPOR EDISI`, count = konten terukur) dengan panel `#report-view` berisi judul `Laporan & Evaluasi`, toolbar `CADANGAN LOKAL` (tombol `Ekspor JSON` & `Impor JSON`), dan `#report-content`.
+  - Empty state bila 0 konten: judul `Belum Ada Konten untuk Dilaporkan` + tombol tambah konten pertama.
+  - 6 kartu agregat (Total views, Total likes, Total komentar, Tingkat interaksi, Total pendapatan, Konten terukur `x/n`) + catatan ringkas (jumlah snapshot, konten terukur, konten berpendapatan, atau ajakan mencatat snapshot pertama).
+  - Tabel **Rapor per Platform** (7 kolom + baris Total) dan **Rapor per Konten** (8 kolom, baris mengikuti warna status, badge `Arsip`, judul berupa tombol Detail).
+  - Di ≤ 640px tabel laporan menumpuk menjadi kartu label–nilai (termasuk baris Total), tanpa *overflow* halaman.
+- **Ekspor JSON:** tombol `#btn-export-json` → `buildExportPayload` + Blob → unduhan `content-creator-manager-backup-YYYYMMDD.json`, toast `Cadangan JSON diunduh (N konten).`; preferensi tampilan tidak ikut.
+- **Impor JSON:** tombol `#btn-import-json` memicu input file tersembunyi (`accept="application/json,.json"`); file dibaca, di-`parseImportPayload`, lalu:
+  - tidak valid → toast error, data tidak berubah;
+  - valid → dialog konfirmasi `Ganti Semua Data?` dengan ringkasan file (nama file, jumlah konten baru vs lama, catatan migrasi untuk v1/v2, `Preferensi tampilan tidak berubah.`). Batal/Esc/backdrop menutup dialog tanpa perubahan; konfirmasi mengganti seluruh data, mereset status UI (detail/edit/hapus/ekspansi), merender ulang semua tampilan, dan menampilkan toast `Cadangan berhasil diimpor: N konten dimuat.` atau `Cadangan versi lama dimigrasikan ke format v0.4: N konten dimuat.`.
+- **Ketahanan:** `localStorage` diblokir → aplikasi tetap berjalan di memori dengan 6 sampel + toast peringatan; error simpan tidak fatal; preferensi `prefs` tidak tersentuh oleh impor maupun pemulihan data.

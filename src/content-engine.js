@@ -413,3 +413,274 @@ export function hasValidArchivedAt(item) {
     isValidIsoTimestamp(item.archivedAt)
   );
 }
+
+/* ------------------------------------------------ tracker & evaluasi (v0.4) */
+
+const metricNumberFormatter = new Intl.NumberFormat('id-ID');
+const rupiahFormatter = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 });
+const rateFormatter = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
+
+function toFiniteCount(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function getSnapshotList(item) {
+  if (item === null || typeof item !== 'object' || !Array.isArray(item.metricSnapshots)) {
+    return [];
+  }
+
+  return item.metricSnapshots.filter(
+    (snapshot) =>
+      snapshot !== null &&
+      typeof snapshot === 'object' &&
+      typeof snapshot.date === 'string',
+  );
+}
+
+/**
+ * Snapshot metrik diurutkan naik berdasarkan tanggal (tidak memutasi aslinya).
+ * Bila tanggal sama, urutan asli dipertahankan.
+ */
+export function getSortedSnapshots(item) {
+  return [...getSnapshotList(item)].sort((a, b) =>
+    a.date === b.date ? 0 : a.date < b.date ? -1 : 1,
+  );
+}
+
+/**
+ * Snapshot terbaru (tanggal paling akhir) atau null bila belum ada.
+ */
+export function getLatestSnapshot(item) {
+  const sorted = getSortedSnapshots(item);
+  return sorted.length > 0 ? sorted[sorted.length - 1] : null;
+}
+
+/**
+ * Snapshot sebelum yang terbaru, atau null bila snapshot kurang dari dua.
+ */
+export function getPreviousSnapshot(item) {
+  const sorted = getSortedSnapshots(item);
+  return sorted.length > 1 ? sorted[sorted.length - 2] : null;
+}
+
+/**
+ * Selisih metrik snapshot terbaru terhadap snapshot sebelumnya.
+ * Null bila snapshot belum ada atau baru satu (belum ada pembanding).
+ *
+ * @returns {{ views: number, likes: number, comments: number } | null}
+ */
+export function getMetricDelta(item) {
+  const latest = getLatestSnapshot(item);
+  const previous = getPreviousSnapshot(item);
+
+  if (!latest || !previous) {
+    return null;
+  }
+
+  return {
+    views: toFiniteCount(latest.views) - toFiniteCount(previous.views),
+    likes: toFiniteCount(latest.likes) - toFiniteCount(previous.likes),
+    comments: toFiniteCount(latest.comments) - toFiniteCount(previous.comments),
+  };
+}
+
+/**
+ * Tingkat interaksi = (likes + komentar) / views × 100, dibulatkan 1 desimal.
+ * Views 0 atau snapshot tidak ada menghasilkan 0 tanpa NaN.
+ */
+export function getEngagementRate(snapshot) {
+  if (snapshot === null || typeof snapshot !== 'object') {
+    return 0;
+  }
+
+  const views = toFiniteCount(snapshot.views);
+  if (views === 0) {
+    return 0;
+  }
+
+  const interactions = toFiniteCount(snapshot.likes) + toFiniteCount(snapshot.comments);
+  return Math.round((interactions / views) * 1000) / 10;
+}
+
+/**
+ * Rincian tracker satu item: snapshot terbaru/sebelumnya, delta, tingkat
+ * interaksi, pendapatan, dan jumlah snapshot.
+ */
+export function getItemMetricSummary(item) {
+  const latest = getLatestSnapshot(item);
+  const revenue =
+    item !== null && typeof item === 'object' ? toFiniteCount(item.revenue) : 0;
+
+  return {
+    latest,
+    previous: getPreviousSnapshot(item),
+    delta: getMetricDelta(item),
+    rate: latest ? getEngagementRate(latest) : null,
+    revenue,
+    snapshotCount: getSnapshotList(item).length,
+  };
+}
+
+/**
+ * Agregat laporan seluruh konten (Studio + Arsip).
+ * Views/likes/komentar memakai snapshot terbaru tiap konten (bukan jumlah
+ * seluruh snapshot) agar metrik kumulatif tidak terhitung ganda.
+ */
+export function getReportSummary(items) {
+  const list = Array.isArray(items)
+    ? items.filter((item) => item !== null && typeof item === 'object')
+    : [];
+
+  let views = 0;
+  let likes = 0;
+  let comments = 0;
+  let revenue = 0;
+  let trackedCount = 0;
+  let snapshotCount = 0;
+  let monetizedCount = 0;
+  let archivedCount = 0;
+
+  for (const item of list) {
+    const latest = getLatestSnapshot(item);
+    const snapshots = getSnapshotList(item);
+    const itemRevenue = toFiniteCount(item.revenue);
+
+    snapshotCount += snapshots.length;
+    revenue += itemRevenue;
+
+    if (itemRevenue > 0) {
+      monetizedCount += 1;
+    }
+
+    if (isArchivedItem(item)) {
+      archivedCount += 1;
+    }
+
+    if (latest) {
+      trackedCount += 1;
+      views += toFiniteCount(latest.views);
+      likes += toFiniteCount(latest.likes);
+      comments += toFiniteCount(latest.comments);
+    }
+  }
+
+  const engagementRate =
+    views > 0 ? Math.round(((likes + comments) / views) * 1000) / 10 : 0;
+
+  return {
+    totalItems: list.length,
+    trackedCount,
+    snapshotCount,
+    monetizedCount,
+    archivedCount,
+    views,
+    likes,
+    comments,
+    revenue,
+    engagementRate,
+  };
+}
+
+/**
+ * Rekap metrik & pendapatan per platform, diurutkan dari views terbesar.
+ */
+export function getPlatformReport(items) {
+  const groups = new Map();
+  const list = Array.isArray(items) ? items : [];
+
+  for (const item of list) {
+    if (item === null || typeof item !== 'object' || typeof item.platform !== 'string') {
+      continue;
+    }
+
+    if (!groups.has(item.platform)) {
+      groups.set(item.platform, {
+        platform: item.platform,
+        count: 0,
+        trackedCount: 0,
+        views: 0,
+        likes: 0,
+        comments: 0,
+        revenue: 0,
+        engagementRate: 0,
+      });
+    }
+
+    const row = groups.get(item.platform);
+    row.count += 1;
+    row.revenue += toFiniteCount(item.revenue);
+
+    const latest = getLatestSnapshot(item);
+    if (latest) {
+      row.trackedCount += 1;
+      row.views += toFiniteCount(latest.views);
+      row.likes += toFiniteCount(latest.likes);
+      row.comments += toFiniteCount(latest.comments);
+    }
+  }
+
+  const rows = Array.from(groups.values());
+  for (const row of rows) {
+    row.engagementRate =
+      row.views > 0 ? Math.round(((row.likes + row.comments) / row.views) * 1000) / 10 : 0;
+  }
+
+  return rows.sort(
+    (a, b) =>
+      b.views - a.views ||
+      b.revenue - a.revenue ||
+      a.platform.localeCompare(b.platform, 'id'),
+  );
+}
+
+/**
+ * Urutan baris rapor per konten: views terbaru terbesar, lalu pendapatan,
+ * lalu judul.
+ */
+export function sortReportItems(items) {
+  const list = Array.isArray(items)
+    ? items.filter((item) => item !== null && typeof item === 'object')
+    : [];
+
+  return [...list].sort((a, b) => {
+    const viewsA = toFiniteCount(getLatestSnapshot(a)?.views);
+    const viewsB = toFiniteCount(getLatestSnapshot(b)?.views);
+    if (viewsA !== viewsB) {
+      return viewsB - viewsA;
+    }
+
+    const revenueDiff = toFiniteCount(b.revenue) - toFiniteCount(a.revenue);
+    if (revenueDiff !== 0) {
+      return revenueDiff;
+    }
+
+    return String(a.title || '').localeCompare(String(b.title || ''), 'id');
+  });
+}
+
+/* --------------------------------------------- format angka & rupiah (v0.4) */
+
+export function formatMetricNumber(value) {
+  return metricNumberFormatter.format(Math.max(0, Math.round(toFiniteCount(value))));
+}
+
+export function formatSignedMetric(value) {
+  const safe = Math.round(Number.isFinite(value) ? value : 0);
+  if (safe > 0) {
+    return `+${metricNumberFormatter.format(safe)}`;
+  }
+  if (safe < 0) {
+    return `−${metricNumberFormatter.format(Math.abs(safe))}`;
+  }
+  return '0';
+}
+
+export function formatRupiah(value) {
+  const safe = Math.max(0, Math.round(toFiniteCount(value)));
+  return `Rp ${rupiahFormatter.format(safe)}`;
+}
+
+export function formatEngagementRate(rate) {
+  const safe = Number.isFinite(rate) && rate > 0 ? rate : 0;
+  return `${rateFormatter.format(safe)}%`;
+}

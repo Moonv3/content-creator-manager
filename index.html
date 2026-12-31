@@ -123,6 +123,10 @@
           <span class="workspace-tab-kicker">LEMARI EDISI</span>
           <span class="workspace-tab-label">Arsip <span class="workspace-count" id="nav-archive-count">0</span></span>
         </button>
+        <button type="button" class="workspace-tab" data-page="laporan" aria-pressed="false">
+          <span class="workspace-tab-kicker">RAPOR EDISI</span>
+          <span class="workspace-tab-label">Laporan <span class="workspace-count" id="nav-report-count" title="Konten dengan metrik tercatat">0</span></span>
+        </button>
       </nav>
 
       <div id="studio-view" class="workspace-panel">
@@ -345,6 +349,30 @@
 
         <div id="archive-content" class="archive-content"></div>
       </section>
+
+      <div id="report-view" class="workspace-panel" hidden>
+        <section class="section report-section" aria-labelledby="report-title" tabindex="-1">
+          <div class="section-heading">
+            <span class="section-index" aria-hidden="true">03</span>
+            <h2 id="report-title">Laporan &amp; Evaluasi</h2>
+            <p class="section-note">Seluruh konten Studio + Arsip</p>
+          </div>
+
+          <div class="toolbar-card report-toolbar">
+            <span class="panel-tag" aria-hidden="true">CADANGAN LOKAL</span>
+            <div class="report-toolbar-inner">
+              <p class="report-toolbar-copy">Bawa data konten, metrik, dan evaluasi pindah browser lewat cadangan JSON. Preferensi tampilan tidak ikut diekspor.</p>
+              <div class="report-toolbar-actions">
+                <button type="button" class="btn btn-ink" id="btn-export-json"><span aria-hidden="true">↓</span> Ekspor JSON</button>
+                <button type="button" class="btn" id="btn-import-json"><span aria-hidden="true">↑</span> Impor JSON</button>
+                <input type="file" id="import-file" accept="application/json,.json" hidden>
+              </div>
+            </div>
+          </div>
+
+          <div id="report-content" class="report-content"></div>
+        </section>
+      </div>
     </main>
 
     <div class="backtop-row">
@@ -357,7 +385,7 @@
       <div class="footer-colophon">
         <p class="footer-brand"><strong>STUDIO KONTEN</strong> <span>— Content Creator Manager</span></p>
         <p class="footer-note">Dibuat lokal di browser. Tidak ada server, tidak ada akun.</p>
-        <p class="footer-edition">EDISI LOKAL // VOL. 0.3 // ZINE STUDIO</p>
+        <p class="footer-edition">EDISI LOKAL // VOL. 0.4 // ZINE STUDIO</p>
       </div>
       <div class="footer-credit">
         <span class="footer-credit-label">Dirancang &amp; dibangun oleh</span>
@@ -473,6 +501,27 @@
         <button type="button" class="btn" data-close-dialog>Tutup</button>
         <button type="button" class="btn" id="detail-archive-btn" hidden>Arsipkan</button>
         <button type="button" class="btn btn-ink" id="detail-edit-btn">Edit Konten</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="import-dialog" class="modal modal-small" aria-labelledby="import-dialog-title" aria-describedby="import-dialog-desc">
+    <div class="modal-card">
+      <header class="modal-head modal-head-yellow">
+        <div>
+          <p class="modal-kicker">KONFIRMASI // IMPOR CADANGAN</p>
+          <h2 id="import-dialog-title">Ganti Semua Data?</h2>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Batal impor">×</button>
+      </header>
+      <div class="modal-body confirm-body">
+        <p id="import-dialog-desc">Semua konten, metrik, dan evaluasi saat ini akan diganti dengan isi file cadangan.</p>
+        <p class="confirm-title" id="import-summary"></p>
+        <p class="field-hint" id="import-note">Preferensi tampilan tidak berubah.</p>
+      </div>
+      <footer class="modal-actions">
+        <button type="button" class="btn" data-close-dialog>Batal</button>
+        <button type="button" class="btn btn-ink" id="confirm-import-btn">Ganti Semua Data</button>
       </footer>
     </div>
   </dialog>

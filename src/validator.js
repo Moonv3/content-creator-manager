@@ -36,6 +36,16 @@ export const STATUSES_REQUIRING_DATE = Object.freeze([
 ]);
 
 export const HOOK_MAX_LENGTH = 200;
+export const EVALUATION_MAX_LENGTH = 1000;
+export const REVENUE_NOTE_MAX_LENGTH = 200;
+export const MAX_METRIC_VALUE = 1000000000;
+export const MAX_REVENUE = 1000000000000;
+
+export const METRIC_LABELS = Object.freeze({
+  views: 'Views',
+  likes: 'Likes',
+  comments: 'Komentar',
+});
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -122,7 +132,60 @@ export function isValidIsoTimestamp(value) {
 }
 
 /**
+ * Nilai metrik (views/likes/comments) wajib bilangan bulat 0..MAX_METRIC_VALUE.
+ */
+export function isValidMetricValue(value) {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_METRIC_VALUE;
+}
+
+/**
+ * Pendapatan (Rupiah) wajib bilangan bulat 0..MAX_REVENUE.
+ */
+export function isValidRevenueValue(value) {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_REVENUE;
+}
+
+/**
+ * Memvalidasi satu snapshot metrik manual.
+ *
+ * @returns {{ valid: boolean, errors: Record<string, string> }}
+ */
+export function validateMetricSnapshot(snapshot) {
+  if (!isPlainObject(snapshot)) {
+    return {
+      valid: false,
+      errors: { snapshot: 'Snapshot metrik harus berupa objek.' },
+    };
+  }
+
+  const errors = {};
+
+  if (typeof snapshot.id !== 'string' || snapshot.id.trim() === '') {
+    errors.id = 'ID snapshot wajib diisi.';
+  }
+
+  if (!isValidDateString(snapshot.date)) {
+    errors.date = 'Tanggal snapshot harus valid dengan format YYYY-MM-DD.';
+  }
+
+  for (const key of ['views', 'likes', 'comments']) {
+    if (!isValidMetricValue(snapshot[key])) {
+      errors[key] = `${METRIC_LABELS[key]} harus bilangan bulat 0 sampai 1.000.000.000.`;
+    }
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
  * Memvalidasi satu ContentItem lengkap.
+ *
+ * Field v0.4 (metricSnapshots, evaluation, revenue, revenueNote) boleh
+ * undefined agar payload v1/v2 tetap lolos untuk dimigrasikan; normalisasi
+ * mengisi default-nya.
  *
  * @returns {{ valid: boolean, errors: Record<string, string> }}
  */
@@ -215,6 +278,58 @@ export function validateContentItem(item) {
       errors.archivedAt = 'archivedAt harus berupa timestamp ISO yang valid atau null.';
     } else if (item.status !== 'published') {
       errors.archivedAt = 'Hanya konten Published yang dapat diarsipkan.';
+    }
+  }
+
+  if (item.metricSnapshots !== undefined) {
+    if (!Array.isArray(item.metricSnapshots)) {
+      errors.metricSnapshots = 'Snapshot metrik harus berupa array.';
+    } else {
+      const seenIds = new Set();
+      const seenDates = new Set();
+
+      for (let index = 0; index < item.metricSnapshots.length; index++) {
+        const snapshot = item.metricSnapshots[index];
+        const result = validateMetricSnapshot(snapshot);
+
+        if (!result.valid) {
+          errors.metricSnapshots = `Snapshot metrik ke-${index + 1} tidak valid.`;
+          break;
+        }
+
+        if (seenIds.has(snapshot.id)) {
+          errors.metricSnapshots = `ID snapshot metrik ke-${index + 1} duplikat.`;
+          break;
+        }
+
+        if (seenDates.has(snapshot.date)) {
+          errors.metricSnapshots = `Tanggal snapshot metrik ke-${index + 1} duplikat.`;
+          break;
+        }
+
+        seenIds.add(snapshot.id);
+        seenDates.add(snapshot.date);
+      }
+    }
+  }
+
+  if (item.evaluation !== undefined) {
+    if (typeof item.evaluation !== 'string') {
+      errors.evaluation = 'Catatan evaluasi harus berupa teks.';
+    } else if (item.evaluation.length > EVALUATION_MAX_LENGTH) {
+      errors.evaluation = `Catatan evaluasi maksimal ${EVALUATION_MAX_LENGTH} karakter.`;
+    }
+  }
+
+  if (item.revenue !== undefined && !isValidRevenueValue(item.revenue)) {
+    errors.revenue = 'Pendapatan harus bilangan bulat 0 sampai 1.000.000.000.000.';
+  }
+
+  if (item.revenueNote !== undefined) {
+    if (typeof item.revenueNote !== 'string') {
+      errors.revenueNote = 'Catatan pendapatan harus berupa teks.';
+    } else if (item.revenueNote.length > REVENUE_NOTE_MAX_LENGTH) {
+      errors.revenueNote = `Catatan pendapatan maksimal ${REVENUE_NOTE_MAX_LENGTH} karakter.`;
     }
   }
 

@@ -2,7 +2,8 @@ import { validateContentItem } from './validator.js';
 
 export const STORAGE_KEY = 'content-creator-manager:state';
 export const PREFS_KEY = 'content-creator-manager:prefs';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+export const EXPORT_APP_ID = 'content-creator-manager';
 export const VIEW_MODES = Object.freeze(['focus', 'galeri', 'tabel', 'papan']);
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -34,7 +35,7 @@ export function createSampleItems(now = new Date()) {
   const createdAt = (hoursAgo) =>
     new Date(base.getTime() - hoursAgo * HOUR_MS).toISOString();
 
-  return [
+  const samples = [
     {
       id: 'sample-hook-scroll',
       title: '5 Hook Video yang Bikin Orang Berhenti Scroll',
@@ -143,6 +144,9 @@ export function createSampleItems(now = new Date()) {
       archivedAt: null,
     },
   ];
+
+  // Default skema v3: tracker & evaluasi kosong untuk data contoh.
+  return samples.map(normalizeItem);
 }
 
 function getDefaultStorage() {
@@ -197,9 +201,24 @@ function normalizeItem(item) {
     return item;
   }
 
+  const snapshots =
+    item.metricSnapshots === undefined
+      ? []
+      : Array.isArray(item.metricSnapshots)
+        ? item.metricSnapshots.map((snapshot) =>
+            snapshot !== null && typeof snapshot === 'object' && !Array.isArray(snapshot)
+              ? { ...snapshot }
+              : snapshot,
+          )
+        : item.metricSnapshots;
+
   return {
     ...item,
     archivedAt: item.archivedAt === undefined ? null : item.archivedAt,
+    metricSnapshots: snapshots,
+    evaluation: item.evaluation === undefined ? '' : item.evaluation,
+    revenue: item.revenue === undefined ? 0 : item.revenue,
+    revenueNote: item.revenueNote === undefined ? '' : item.revenueNote,
   };
 }
 
@@ -218,8 +237,9 @@ function isValidPayload(payload, expectedVersion) {
 }
 
 /**
- * Menyimpan seluruh konten ke storage sebagai payload berversi.
- * Item lama tanpa archivedAt dinormalisasi menjadi null.
+ * Menyimpan seluruh konten ke storage sebagai payload skema v3.
+ * Item lama tanpa archivedAt dinormalisasi menjadi null; field tracker &
+ * evaluasi yang belum ada diisi default kosong/0.
  * Menolak menulis data yang tidak valid agar storage tidak ikut rusak.
  *
  * @returns {boolean} true bila berhasil ditulis.
@@ -248,7 +268,7 @@ export function saveContent(items, storage = getDefaultStorage()) {
  *
  * source:
  * - 'storage'   : data versi terbaru yang valid (termasuk array kosong)
- * - 'migrated'  : data versi 1 yang valid -> dinormalisasi ke versi 2 (archivedAt: null)
+ * - 'migrated'  : data versi 1/2 yang valid -> dinormalisasi ke versi 3 (field tracker & evaluasi diberi default)
  * - 'seed'      : storage kosong / tidak tersedia -> data contoh awal
  * - 'recovered' : data rusak / versi tidak cocok -> data contoh awal + perbaiki storage
  *
@@ -280,8 +300,9 @@ export function loadContent(storage = getDefaultStorage(), now = new Date()) {
     parsed = null;
   }
 
-  // Migrasi non-destruktif v0.2 (skema 1) -> v0.3 (skema 2).
-  if (isValidPayload(parsed, 1)) {
+  // Migrasi non-destruktif v0.2 (skema 1) / v0.3 (skema 2) -> v0.4 (skema 3):
+  // archivedAt: null untuk v1, serta default tracker & evaluasi untuk keduanya.
+  if (isValidPayload(parsed, 1) || isValidPayload(parsed, 2)) {
     const items = normalizeItems(parsed.items);
     return { items, source: 'migrated', saved: saveContent(items, storage) };
   }
@@ -295,6 +316,78 @@ export function loadContent(storage = getDefaultStorage(), now = new Date()) {
     items: normalizeItems(parsed.items),
     source: 'storage',
     saved: true,
+  };
+}
+
+/**
+ * Menyusun payload cadangan JSON (v3) dari daftar item. Ekspor tidak
+ * menyertakan preferensi tampilan karena key-nya terpisah.
+ */
+export function buildExportPayload(items, now = new Date()) {
+  const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  return {
+    app: EXPORT_APP_ID,
+    version: SCHEMA_VERSION,
+    exportedAt: safeNow.toISOString(),
+    items: normalizeItems(items),
+  };
+}
+
+/**
+ * Mem-parse isi file cadangan (string JSON atau objek). Menerima cadangan
+ * skema 1, 2, maupun 3 (atau array item langsung); item lama dinormalisasi
+ * ke bentuk v3 tanpa mengubah isi konten. Payload rusak/tidak valid ditolak
+ * dengan pesan yang jelas.
+ *
+ * @returns {{ ok: true, items: object[], migrated: boolean, sourceVersion: number } | { ok: false, error: string }}
+ */
+export function parseImportPayload(input) {
+  let parsed = input;
+
+  if (typeof input === 'string') {
+    try {
+      parsed = JSON.parse(input);
+    } catch {
+      return { ok: false, error: 'File bukan JSON yang valid.' };
+    }
+  }
+
+  if (Array.isArray(parsed)) {
+    if (!isValidItemList(parsed)) {
+      return { ok: false, error: 'Data cadangan rusak atau berisi item yang tidak valid.' };
+    }
+
+    return {
+      ok: true,
+      items: normalizeItems(parsed),
+      migrated: false,
+      sourceVersion: SCHEMA_VERSION,
+    };
+  }
+
+  if (parsed === null || typeof parsed !== 'object') {
+    return { ok: false, error: 'Isi file bukan cadangan Studio Konten yang valid.' };
+  }
+
+  if (parsed.app !== undefined && parsed.app !== EXPORT_APP_ID) {
+    return { ok: false, error: 'Isi file bukan cadangan Studio Konten yang valid.' };
+  }
+
+  const version = parsed.version;
+
+  if (![1, 2, SCHEMA_VERSION].includes(version)) {
+    return { ok: false, error: 'Versi cadangan tidak didukung.' };
+  }
+
+  if (!isValidItemList(parsed.items)) {
+    return { ok: false, error: 'Data cadangan rusak atau berisi item yang tidak valid.' };
+  }
+
+  return {
+    ok: true,
+    items: normalizeItems(parsed.items),
+    migrated: version < SCHEMA_VERSION,
+    sourceVersion: version,
   };
 }
 

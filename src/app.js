@@ -3,9 +3,13 @@ import {
   FORMATS,
   STATUSES,
   HOOK_MAX_LENGTH,
+  EVALUATION_MAX_LENGTH,
+  REVENUE_NOTE_MAX_LENGTH,
+  MAX_REVENUE,
   isValidDateString,
   validateContentItem,
   validateStatusChange,
+  validateMetricSnapshot,
 } from './validator.js';
 import {
   ARCHIVE_SUGGEST_AFTER_DAYS,
@@ -18,6 +22,17 @@ import {
   getFilteredArchiveItems,
   getStudioSummary,
   shouldSuggestArchive,
+  getSortedSnapshots,
+  getLatestSnapshot,
+  getEngagementRate,
+  getItemMetricSummary,
+  getReportSummary,
+  getPlatformReport,
+  sortReportItems,
+  formatMetricNumber,
+  formatSignedMetric,
+  formatRupiah,
+  formatEngagementRate,
 } from './content-engine.js';
 import {
   VIEW_MODES,
@@ -25,6 +40,8 @@ import {
   loadViewPreference,
   saveContent,
   saveViewPreference,
+  buildExportPayload,
+  parseImportPayload,
 } from './storage.js';
 
 const STATUS_LABELS = Object.freeze({
@@ -75,6 +92,7 @@ const state = {
   editingId: null,
   detailId: null,
   deletingId: null,
+  pendingImport: null,
 };
 
 let idCounter = 0;
@@ -91,6 +109,7 @@ const els = {
   navArchiveCount: byId('nav-archive-count'),
   studioView: byId('studio-view'),
   archiveView: byId('archive-view'),
+  reportView: byId('report-view'),
   summaryGrid: byId('summary-grid'),
   resultCount: byId('result-count'),
   contentArea: byId('content-area'),
@@ -116,6 +135,16 @@ const els = {
   archivePlatform: byId('archive-platform'),
   archiveFormat: byId('archive-format'),
   archiveReset: byId('archive-reset'),
+
+  navReportCount: byId('nav-report-count'),
+  reportContent: byId('report-content'),
+  btnExportJson: byId('btn-export-json'),
+  btnImportJson: byId('btn-import-json'),
+  importFile: byId('import-file'),
+  importDialog: byId('import-dialog'),
+  importSummary: byId('import-summary'),
+  importNote: byId('import-note'),
+  confirmImportBtn: byId('confirm-import-btn'),
 
   backToTop: byId('back-to-top'),
   floatingTop: byId('floating-top'),
@@ -262,6 +291,33 @@ function formatArchiveDate(isoTimestamp) {
   }
 
   return `${pad2(date.getDate())} ${MONTHS_TITLE[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+function formatShortDate(isoDate) {
+  if (!isValidDateString(isoDate)) {
+    return '-';
+  }
+
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return `${pad2(day)} ${MONTHS_TITLE[month - 1]} ${year}`;
+}
+
+function getTodayLocalDate() {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+/**
+ * Input angka manual: hanya digit (bilangan bulat >= 0). Mengembalikan NaN
+ * untuk teks kosong, negatif, desimal, atau bukan angka.
+ */
+function parseWholeNumberInput(raw) {
+  const text = String(raw ?? '').trim();
+  if (!/^\d+$/.test(text)) {
+    return Number.NaN;
+  }
+
+  return Number(text);
 }
 
 function getArchiveSession(isoTimestamp) {
@@ -496,6 +552,40 @@ function buildProgressTrack(progress, label) {
   );
 }
 
+/**
+ * Strip metrik ringkas untuk kartu Fokus/Galeri (Studio & Arsip).
+ * Tidak dirender sama sekali bila konten belum punya snapshot maupun pendapatan.
+ */
+function buildMetricStrip(item) {
+  const summary = getItemMetricSummary(item);
+  const latest = summary.latest;
+
+  if (!latest && summary.revenue <= 0) {
+    return null;
+  }
+
+  const strip = el('div', { class: 'metric-strip', 'aria-label': 'Ringkasan metrik terbaru' });
+
+  if (latest) {
+    strip.append(
+      el('span', { class: 'metric-chip' }, el('strong', {}, formatMetricNumber(latest.views)), ' views'),
+      el('span', { class: 'metric-chip' }, el('strong', {}, formatMetricNumber(latest.likes)), ' likes'),
+      el('span', { class: 'metric-chip' }, el('strong', {}, formatMetricNumber(latest.comments)), ' komentar'),
+      el('span', { class: 'metric-chip metric-chip-date' }, formatShortDate(latest.date)),
+    );
+  } else {
+    strip.append(el('span', { class: 'metric-chip metric-chip-muted' }, 'Belum ada metrik'));
+  }
+
+  if (summary.revenue > 0) {
+    strip.append(
+      el('span', { class: 'metric-chip metric-chip-revenue' }, formatRupiah(summary.revenue)),
+    );
+  }
+
+  return strip;
+}
+
 function buildChecklistPanel(item) {
   const panel = el('div', {
     class: 'checklist-panel',
@@ -661,6 +751,14 @@ function buildCard(item, clashMap, variant = 'focus') {
     ),
   );
 
+  // Strip metrik hanya di Fokus & Galeri (Papan tetap ringkas).
+  if (!compact) {
+    const metricStrip = buildMetricStrip(item);
+    if (metricStrip) {
+      children.push(metricStrip);
+    }
+  }
+
   // Checklist inline hanya di Fokus; Galeri/Papan mengandalkan dialog Detail.
   if (variant === 'focus') {
     children.push(
@@ -816,6 +914,59 @@ function buildTableActions(item) {
   return actions;
 }
 
+function buildMetricTableCell(item) {
+  const summary = getItemMetricSummary(item);
+  const latest = summary.latest;
+  let content;
+
+  if (latest) {
+    content = [
+      el(
+        'span',
+        { class: 'metric-line metric-line-main' },
+        el('strong', {}, formatMetricNumber(latest.views)),
+        ' views',
+      ),
+      el(
+        'span',
+        { class: 'metric-line metric-line-sub' },
+        `${formatMetricNumber(latest.likes)} likes · ${formatMetricNumber(latest.comments)} komentar`,
+      ),
+      el(
+        'span',
+        { class: 'metric-line metric-line-date' },
+        `Snapshot ${formatShortDate(latest.date)}`,
+      ),
+    ];
+  } else {
+    content = el('span', { class: 'metric-empty' }, 'Belum ada metrik');
+  }
+
+  return el(
+    'td',
+    { dataset: { label: 'Metrik' } },
+    el('div', { class: 'table-cell table-metric' }, content),
+  );
+}
+
+function buildRevenueTableCell(item) {
+  const revenue = getItemMetricSummary(item).revenue;
+
+  return el(
+    'td',
+    { dataset: { label: 'Pendapatan' } },
+    el(
+      'div',
+      { class: 'table-cell table-revenue' },
+      el(
+        'span',
+        { class: `revenue-value${revenue > 0 ? '' : ' is-empty'}` },
+        revenue > 0 ? formatRupiah(revenue) : '—',
+      ),
+    ),
+  );
+}
+
 function buildTable(items, clashMap) {
   const table = el('table', { class: 'content-table content-table-studio' });
   table.append(el('caption', { class: 'sr-only' }, 'Tabel konten studio'));
@@ -826,6 +977,8 @@ function buildTable(items, clashMap) {
     ['Status', 'col-status'],
     ['Tanggal', 'col-date'],
     ['Progres', 'col-progress'],
+    ['Metrik', 'col-metric'],
+    ['Pendapatan', 'col-revenue'],
     ['Aksi', 'col-actions'],
   ];
   for (const [label, className] of columns) {
@@ -944,6 +1097,8 @@ function buildTable(items, clashMap) {
         ),
       ),
     );
+
+    row.append(buildMetricTableCell(item), buildRevenueTableCell(item));
 
     row.append(
       el(
@@ -1077,10 +1232,11 @@ function renderWorkspace() {
   const { active, archived } = splitItemsByArchive(state.items);
   els.navStudioCount.textContent = String(active.length);
   els.navArchiveCount.textContent = String(archived.length);
+  els.navReportCount.textContent = String(getReportSummary(state.items).trackedCount);
 
-  const onArchive = state.page === 'archive';
-  els.studioView.hidden = onArchive;
-  els.archiveView.hidden = !onArchive;
+  els.studioView.hidden = state.page !== 'studio';
+  els.archiveView.hidden = state.page !== 'archive';
+  els.reportView.hidden = state.page !== 'laporan';
 
   for (const tab of els.workspaceTabs) {
     tab.setAttribute('aria-pressed', tab.dataset.page === state.page ? 'true' : 'false');
@@ -1234,6 +1390,11 @@ function buildArchiveCard(item, variant = 'focus') {
     children.push(el('p', { class: 'archive-hook' }, `“${item.hook}”`));
   }
 
+  const metricStrip = buildMetricStrip(item);
+  if (metricStrip) {
+    children.push(metricStrip);
+  }
+
   children.push(
     el(
       'div',
@@ -1323,6 +1484,8 @@ function buildArchiveTable(items) {
     ['Diarsipkan', 'col-archived'],
     ['Terbit', 'col-published'],
     ['Progres', 'col-progress'],
+    ['Metrik', 'col-metric'],
+    ['Pendapatan', 'col-revenue'],
     ['Aksi', 'col-actions'],
   ];
   for (const [label, className] of columns) {
@@ -1412,6 +1575,8 @@ function buildArchiveTable(items) {
         ),
       ),
     );
+
+    row.append(buildMetricTableCell(item), buildRevenueTableCell(item));
 
     row.append(
       el(
@@ -1512,6 +1677,285 @@ function renderArchive() {
   );
 }
 
+/* ------------------------------------------------ laporan & evaluasi (v0.4) */
+
+function buildReportStat(label, value, modifier = '') {
+  return el(
+    'div',
+    { class: `report-stat${modifier ? ` ${modifier}` : ''}` },
+    el('span', { class: 'report-stat-label' }, label),
+    el('strong', { class: 'report-stat-value' }, value),
+  );
+}
+
+function buildPlatformReportTable(summary, rows) {
+  const table = el('table', { class: 'content-table report-table report-table-platform' });
+  table.append(el('caption', { class: 'sr-only' }, 'Rapor metrik per platform'));
+
+  const headRow = el('tr');
+  for (const [label, className] of [
+    ['Platform', 'col-platform'],
+    ['Konten terukur', 'col-count'],
+    ['Views', 'col-views'],
+    ['Likes', 'col-likes'],
+    ['Komentar', 'col-comments'],
+    ['Interaksi', 'col-rate'],
+    ['Pendapatan', 'col-revenue'],
+  ]) {
+    headRow.append(el('th', { scope: 'col', class: className }, label));
+  }
+  table.append(el('thead', {}, headRow));
+
+  const tbody = el('tbody');
+  for (const row of rows) {
+    const tr = el('tr', { class: 'report-row' });
+    tr.append(
+      el(
+        'th',
+        { scope: 'row', class: 'report-row-title' },
+        el('span', { class: 'tag tag-platform' }, row.platform),
+      ),
+      el(
+        'td',
+        { dataset: { label: 'Konten' } },
+        el('span', { class: 'report-cell-value' }, `${row.trackedCount}/${row.count}`),
+      ),
+      el(
+        'td',
+        { dataset: { label: 'Views' } },
+        el('span', { class: 'report-cell-value report-num' }, formatMetricNumber(row.views)),
+      ),
+      el(
+        'td',
+        { dataset: { label: 'Likes' } },
+        el('span', { class: 'report-cell-value report-num' }, formatMetricNumber(row.likes)),
+      ),
+      el(
+        'td',
+        { dataset: { label: 'Komentar' } },
+        el('span', { class: 'report-cell-value report-num' }, formatMetricNumber(row.comments)),
+      ),
+      el(
+        'td',
+        { dataset: { label: 'Interaksi' } },
+        el('span', { class: 'report-cell-value report-num' }, formatEngagementRate(row.engagementRate)),
+      ),
+      el(
+        'td',
+        { dataset: { label: 'Pendapatan' } },
+        el('span', { class: 'report-cell-value report-num' }, formatRupiah(row.revenue)),
+      ),
+    );
+    tbody.append(tr);
+  }
+  table.append(tbody);
+
+  const totalRow = el('tr', { class: 'report-total-row' });
+  totalRow.append(
+    el('th', { scope: 'row', class: 'report-row-title' }, 'Total'),
+    el(
+      'td',
+      { dataset: { label: 'Konten' } },
+      el('span', { class: 'report-cell-value' }, `${summary.trackedCount}/${summary.totalItems}`),
+    ),
+    el(
+      'td',
+      { dataset: { label: 'Views' } },
+      el('span', { class: 'report-cell-value report-num' }, formatMetricNumber(summary.views)),
+    ),
+    el(
+      'td',
+      { dataset: { label: 'Likes' } },
+      el('span', { class: 'report-cell-value report-num' }, formatMetricNumber(summary.likes)),
+    ),
+    el(
+      'td',
+      { dataset: { label: 'Komentar' } },
+      el('span', { class: 'report-cell-value report-num' }, formatMetricNumber(summary.comments)),
+    ),
+    el(
+      'td',
+      { dataset: { label: 'Interaksi' } },
+      el('span', { class: 'report-cell-value report-num' }, formatEngagementRate(summary.engagementRate)),
+    ),
+    el(
+      'td',
+      { dataset: { label: 'Pendapatan' } },
+      el('span', { class: 'report-cell-value report-num' }, formatRupiah(summary.revenue)),
+    ),
+  );
+  table.append(el('tfoot', {}, totalRow));
+
+  return el('div', { class: 'table-shell report-table-shell' }, table);
+}
+
+function buildContentReportTable(items) {
+  const table = el('table', { class: 'content-table report-table report-table-content' });
+  table.append(el('caption', { class: 'sr-only' }, 'Rapor metrik per konten'));
+
+  const headRow = el('tr');
+  for (const [label, className] of [
+    ['Judul konten', 'col-title'],
+    ['Snapshot', 'col-snapshot'],
+    ['Views', 'col-views'],
+    ['Likes', 'col-likes'],
+    ['Komentar', 'col-comments'],
+    ['Interaksi', 'col-rate'],
+    ['Pendapatan', 'col-revenue'],
+    ['Evaluasi', 'col-evaluation'],
+  ]) {
+    headRow.append(el('th', { scope: 'col', class: className }, label));
+  }
+  table.append(el('thead', {}, headRow));
+
+  const tbody = el('tbody');
+  for (const item of sortReportItems(items)) {
+    const summary = getItemMetricSummary(item);
+    const latest = summary.latest;
+    const archived = isArchivedItem(item);
+    const evaluation = typeof item.evaluation === 'string' ? item.evaluation.trim() : '';
+
+    const row = el('tr', { class: `report-row status-${item.status}` });
+
+    const titleCell = el('th', { scope: 'row', class: 'table-title-cell report-title-cell' });
+    titleCell.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'card-title table-title',
+          dataset: { action: 'detail', id: item.id },
+          'aria-label': `Lihat detail: ${item.title}`,
+        },
+        item.title,
+      ),
+      el('span', { class: 'table-sub' }, `${item.platform} · ${item.format}`),
+      el(
+        'span',
+        { class: 'table-flags' },
+        el('span', { class: `tag tag-status status-${item.status}` }, STATUS_LABELS[item.status]),
+        archived ? el('span', { class: 'tag tag-archived' }, 'Arsip') : null,
+      ),
+    );
+    row.append(titleCell);
+
+    const buildCell = (label, value, extraClass = '') =>
+      el(
+        'td',
+        { dataset: { label } },
+        el(
+          'span',
+          { class: `report-cell-value${extraClass ? ` ${extraClass}` : ''}` },
+          value,
+        ),
+      );
+
+    const evaluationCell = buildCell(
+      'Evaluasi',
+      evaluation === '' ? '—' : shorten(evaluation, 90),
+      evaluation === '' ? 'report-evaluation is-empty' : 'report-evaluation',
+    );
+    if (evaluation !== '') {
+      evaluationCell.title = evaluation;
+    }
+
+    row.append(
+      buildCell('Snapshot', latest ? formatShortDate(latest.date) : 'Belum ada'),
+      buildCell('Views', latest ? formatMetricNumber(latest.views) : '—', 'report-num'),
+      buildCell('Likes', latest ? formatMetricNumber(latest.likes) : '—', 'report-num'),
+      buildCell('Komentar', latest ? formatMetricNumber(latest.comments) : '—', 'report-num'),
+      buildCell('Interaksi', latest ? formatEngagementRate(summary.rate) : '—', 'report-num'),
+      buildCell(
+        'Pendapatan',
+        summary.revenue > 0 ? formatRupiah(summary.revenue) : '—',
+        'report-num',
+      ),
+      evaluationCell,
+    );
+    tbody.append(row);
+  }
+  table.append(tbody);
+
+  return el('div', { class: 'table-shell report-table-shell' }, table);
+}
+
+function buildReport() {
+  const items = state.items;
+  const summary = getReportSummary(items);
+
+  if (items.length === 0) {
+    return el(
+      'div',
+      { class: 'empty-state report-empty' },
+      el('span', { class: 'empty-sticker' }, 'Rapor kosong'),
+      el('h3', { class: 'empty-title' }, 'Belum Ada Konten untuk Dilaporkan'),
+      el(
+        'p',
+        { class: 'empty-copy' },
+        'Tambahkan konten pertamamu di Studio, lalu catat snapshot metrik lewat tombol Detail untuk mengisi laporan ini.',
+      ),
+      el(
+        'button',
+        { type: 'button', class: 'btn btn-ink', dataset: { action: 'report-add' } },
+        '+ Tambah Konten Baru',
+      ),
+    );
+  }
+
+  const stats = el(
+    'div',
+    { class: 'report-stats' },
+    buildReportStat('Total views', formatMetricNumber(summary.views), 'report-stat-views'),
+    buildReportStat('Total likes', formatMetricNumber(summary.likes), 'report-stat-likes'),
+    buildReportStat('Total komentar', formatMetricNumber(summary.comments), 'report-stat-comments'),
+    buildReportStat('Tingkat interaksi', formatEngagementRate(summary.engagementRate), 'report-stat-rate'),
+    buildReportStat('Total pendapatan', formatRupiah(summary.revenue), 'report-stat-revenue'),
+    buildReportStat('Konten terukur', `${summary.trackedCount}/${summary.totalItems}`, 'report-stat-tracked'),
+  );
+
+  const note = el(
+    'p',
+    { class: 'report-note' },
+    summary.snapshotCount === 0
+      ? 'Belum ada snapshot metrik. Buka Detail konten di Studio atau Arsip untuk mencatat snapshot pertama.'
+      : `${summary.snapshotCount} snapshot tercatat di ${summary.trackedCount} konten · ${summary.monetizedCount} konten punya pendapatan · semua angka memakai snapshot terbaru tiap konten.`,
+  );
+
+  const platformBlock = el(
+    'section',
+    { class: 'report-block', 'aria-labelledby': 'report-platform-title' },
+    el(
+      'div',
+      { class: 'report-block-head' },
+      el('h3', { id: 'report-platform-title' }, 'Rapor per Platform'),
+      el('p', { class: 'report-block-note' }, 'Diurutkan dari views terbesar'),
+    ),
+    buildPlatformReportTable(summary, getPlatformReport(items)),
+  );
+
+  const contentBlock = el(
+    'section',
+    { class: 'report-block', 'aria-labelledby': 'report-content-title' },
+    el(
+      'div',
+      { class: 'report-block-head' },
+      el('h3', { id: 'report-content-title' }, 'Rapor per Konten'),
+      el('p', { class: 'report-block-note' }, 'Klik judul untuk membuka Detail & tracker'),
+    ),
+    buildContentReportTable(items),
+  );
+
+  return el('div', { class: 'report-body' }, stats, note, platformBlock, contentBlock);
+}
+
+function renderReport() {
+  if (!els.reportContent) {
+    return;
+  }
+
+  els.reportContent.replaceChildren(buildReport());
+}
+
 function updateFloatingTop() {
   if (!els.floatingTop || !els.siteFooter) {
     return;
@@ -1529,12 +1973,14 @@ function renderAll() {
   renderViewSwitch();
   renderContent();
   renderArchive();
+  renderReport();
   updateFilterUi();
   updateFloatingTop();
 }
 
 function setWorkspacePage(page) {
-  const nextPage = page === 'archive' ? 'archive' : 'studio';
+  const nextPage =
+    page === 'archive' || page === 'laporan' ? page : 'studio';
   if (state.page === nextPage) {
     return;
   }
@@ -1770,6 +2216,12 @@ function handleFormSubmit(event) {
     notes: els.fieldNotes.value.trim(),
     createdAt: existing ? existing.createdAt : new Date().toISOString(),
     archivedAt: existing ? existing.archivedAt ?? null : null,
+    metricSnapshots: existing
+      ? (existing.metricSnapshots ?? []).map((snapshot) => ({ ...snapshot }))
+      : [],
+    evaluation: existing ? existing.evaluation ?? '' : '',
+    revenue: existing ? existing.revenue ?? 0 : 0,
+    revenueNote: existing ? existing.revenueNote ?? '' : '',
   };
 
   const validation = validateContentItem(candidate);
@@ -1808,6 +2260,437 @@ function renderDetailSection(label, text, isEmpty) {
     el('h3', {}, label),
     el('p', { class: `detail-text${isEmpty ? ' is-empty' : ''}` }, isEmpty ? 'Belum diisi.' : text),
   );
+}
+
+function showTrackerError(errorNode, message, invalidFields = []) {
+  errorNode.textContent = message;
+  errorNode.hidden = false;
+  for (const field of invalidFields) {
+    if (field) {
+      field.setAttribute('aria-invalid', 'true');
+    }
+  }
+}
+
+/**
+ * Panel "Tracker & Evaluasi" di dialog Detail: ringkasan metrik terbaru,
+ * form snapshot manual, daftar snapshot, catatan evaluasi, dan monetisasi.
+ */
+function buildTrackerSection(item) {
+  const safeId = domSafeId(item.id);
+  const summary = getItemMetricSummary(item);
+  const latest = summary.latest;
+  const snapshotsDesc = [...getSortedSnapshots(item)].reverse();
+  const section = el('section', {
+    class: 'detail-section tracker-section',
+    'aria-labelledby': `tracker-title-${safeId}`,
+  });
+
+  section.append(
+    el('h3', { id: `tracker-title-${safeId}` }, 'Tracker & Evaluasi'),
+    el(
+      'p',
+      { class: 'tracker-intro' },
+      'Catat metrik manual tiap kali cek performa. Angka snapshot terbaru dipakai untuk kartu, tabel, dan Laporan.',
+    ),
+  );
+
+  const stats = el('div', { class: 'tracker-stats' });
+  for (const [label, value] of [
+    ['Views terbaru', latest ? formatMetricNumber(latest.views) : '—'],
+    ['Likes', latest ? formatMetricNumber(latest.likes) : '—'],
+    ['Komentar', latest ? formatMetricNumber(latest.comments) : '—'],
+    ['Interaksi', latest ? formatEngagementRate(summary.rate) : '—'],
+  ]) {
+    stats.append(
+      el(
+        'div',
+        { class: 'tracker-stat' },
+        el('span', { class: 'tracker-stat-label' }, label),
+        el('strong', { class: 'tracker-stat-value' }, value),
+      ),
+    );
+  }
+  section.append(stats);
+
+  if (latest) {
+    const delta = summary.delta;
+    section.append(
+      el(
+        'p',
+        { class: 'tracker-delta' },
+        delta
+          ? `Snapshot terakhir ${formatShortDate(latest.date)}. Perubahan dari snapshot sebelumnya: ${formatSignedMetric(delta.views)} views · ${formatSignedMetric(delta.likes)} likes · ${formatSignedMetric(delta.comments)} komentar.`
+          : `Snapshot terakhir ${formatShortDate(latest.date)}. Baru ada satu snapshot — tambah snapshot berikutnya untuk melihat tren.`,
+      ),
+    );
+  } else {
+    section.append(
+      el('p', { class: 'tracker-delta' }, 'Belum ada snapshot metrik untuk konten ini.'),
+    );
+  }
+
+  // --- Form tambah snapshot
+  const snapshotErrorId = `tracker-snapshot-error-${safeId}`;
+  const snapshotError = el('p', {
+    class: 'field-error tracker-form-error',
+    id: snapshotErrorId,
+    role: 'alert',
+    hidden: true,
+  });
+  const dateInput = el('input', {
+    type: 'date',
+    id: `metric-date-${safeId}`,
+    name: 'date',
+    'aria-describedby': snapshotErrorId,
+  });
+  dateInput.value = getTodayLocalDate();
+  const viewsInput = el('input', {
+    type: 'number',
+    id: `metric-views-${safeId}`,
+    name: 'views',
+    min: '0',
+    step: '1',
+    inputmode: 'numeric',
+    placeholder: '0',
+    'aria-describedby': snapshotErrorId,
+  });
+  const likesInput = el('input', {
+    type: 'number',
+    id: `metric-likes-${safeId}`,
+    name: 'likes',
+    min: '0',
+    step: '1',
+    inputmode: 'numeric',
+    'aria-describedby': snapshotErrorId,
+  });
+  likesInput.value = '0';
+  const commentsInput = el('input', {
+    type: 'number',
+    id: `metric-comments-${safeId}`,
+    name: 'comments',
+    min: '0',
+    step: '1',
+    inputmode: 'numeric',
+    'aria-describedby': snapshotErrorId,
+  });
+  commentsInput.value = '0';
+
+  const fieldWrap = (labelText, input, forId, extraClass = '') =>
+    el(
+      'div',
+      { class: `field tracker-field${extraClass ? ` ${extraClass}` : ''}` },
+      el('label', { for: forId }, labelText),
+      input,
+    );
+
+  const snapshotForm = el('form', {
+    class: 'tracker-form tracker-snapshot-form',
+    'data-tracker-form': 'snapshot',
+    novalidate: '',
+  });
+  snapshotForm.append(
+    el('h4', { class: 'tracker-subtitle' }, 'Catat snapshot metrik'),
+    el(
+      'div',
+      { class: 'tracker-form-grid' },
+      fieldWrap('Tanggal snapshot', dateInput, `metric-date-${safeId}`),
+      fieldWrap('Views', viewsInput, `metric-views-${safeId}`),
+      fieldWrap('Likes', likesInput, `metric-likes-${safeId}`),
+      fieldWrap('Komentar', commentsInput, `metric-comments-${safeId}`),
+    ),
+    snapshotError,
+    el(
+      'div',
+      { class: 'tracker-form-actions' },
+      el('button', { type: 'submit', class: 'btn btn-small btn-ink' }, 'Catat Snapshot'),
+    ),
+  );
+
+  snapshotForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    snapshotError.hidden = true;
+    snapshotError.textContent = '';
+    for (const input of [dateInput, viewsInput, likesInput, commentsInput]) {
+      input.removeAttribute('aria-invalid');
+    }
+
+    const rawLikes = likesInput.value.trim();
+    const rawComments = commentsInput.value.trim();
+    const candidate = {
+      id: createId('metric'),
+      date: dateInput.value.trim(),
+      views: parseWholeNumberInput(viewsInput.value),
+      likes: rawLikes === '' ? 0 : parseWholeNumberInput(rawLikes),
+      comments: rawComments === '' ? 0 : parseWholeNumberInput(rawComments),
+    };
+    const validation = validateMetricSnapshot(candidate);
+    const inputByField = {
+      date: dateInput,
+      views: viewsInput,
+      likes: likesInput,
+      comments: commentsInput,
+    };
+
+    if (!validation.valid) {
+      const firstKey = Object.keys(validation.errors)[0];
+      const invalidFields = Object.keys(inputByField)
+        .filter((key) => validation.errors[key])
+        .map((key) => inputByField[key]);
+      showTrackerError(snapshotError, validation.errors[firstKey], invalidFields);
+      (inputByField[firstKey] || dateInput).focus();
+      return;
+    }
+
+    if (snapshotsDesc.some((entry) => entry.date === candidate.date)) {
+      showTrackerError(
+        snapshotError,
+        `Sudah ada snapshot untuk tanggal ${formatShortDate(candidate.date)}. Pilih tanggal lain.`,
+        [dateInput],
+      );
+      dateInput.focus();
+      return;
+    }
+
+    if (addMetricSnapshot(item.id, candidate)) {
+      refreshDetailTracker(item.id, '[data-tracker-form="snapshot"] input[name="date"]');
+    }
+  });
+  section.append(snapshotForm);
+
+  // --- Daftar snapshot
+  const listWrap = el('div', { class: 'tracker-snapshots' });
+  listWrap.append(
+    el('h4', { class: 'tracker-subtitle' }, `Snapshot tercatat (${snapshotsDesc.length})`),
+  );
+  if (snapshotsDesc.length === 0) {
+    listWrap.append(
+      el(
+        'p',
+        { class: 'detail-empty' },
+        'Belum ada snapshot. Isi form di atas untuk mencatat metrik pertama.',
+      ),
+    );
+  } else {
+    const list = el('ul', { class: 'metric-snapshot-list' });
+    for (const snapshot of snapshotsDesc) {
+      const isLatest = latest !== null && snapshot.id === latest.id;
+      const row = el('li', { class: `metric-snapshot${isLatest ? ' is-latest' : ''}` });
+      const head = el(
+        'div',
+        { class: 'metric-snapshot-head' },
+        el('strong', { class: 'metric-snapshot-date' }, formatShortDate(snapshot.date)),
+      );
+      if (isLatest) {
+        head.append(el('span', { class: 'tag tag-latest' }, 'Terbaru'));
+      }
+      row.append(
+        head,
+        el(
+          'div',
+          { class: 'metric-snapshot-values' },
+          el('span', {}, el('strong', {}, formatMetricNumber(snapshot.views)), ' views'),
+          el('span', {}, el('strong', {}, formatMetricNumber(snapshot.likes)), ' likes'),
+          el('span', {}, el('strong', {}, formatMetricNumber(snapshot.comments)), ' komentar'),
+          el('span', {}, el('strong', {}, formatEngagementRate(getEngagementRate(snapshot))), ' interaksi'),
+        ),
+      );
+      const removeButton = el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-small btn-danger metric-snapshot-delete',
+          'aria-label': `Hapus snapshot ${formatShortDate(snapshot.date)}`,
+        },
+        'Hapus',
+      );
+      removeButton.addEventListener('click', () => {
+        if (deleteMetricSnapshot(item.id, snapshot.id)) {
+          refreshDetailTracker(item.id, '[data-tracker-form="snapshot"] input[name="date"]');
+        }
+      });
+      row.append(removeButton);
+      list.append(row);
+    }
+    listWrap.append(
+      el(
+        'p',
+        { class: 'tracker-hint' },
+        'Urutan dari yang terbaru. Interaksi = (likes + komentar) ÷ views.',
+      ),
+      list,
+    );
+  }
+  section.append(listWrap);
+
+  // --- Form evaluasi
+  const evaluationId = `tracker-evaluation-${safeId}`;
+  const evaluationErrorId = `tracker-evaluation-error-${safeId}`;
+  const evaluationValue = typeof item.evaluation === 'string' ? item.evaluation : '';
+  const evaluationInput = el('textarea', {
+    id: evaluationId,
+    name: 'evaluation',
+    rows: '3',
+    maxlength: String(EVALUATION_MAX_LENGTH),
+    placeholder: 'Apa yang berhasil? Apa yang mau diperbaiki di konten berikutnya?',
+    'aria-describedby': evaluationErrorId,
+  });
+  evaluationInput.value = evaluationValue;
+  const evaluationCounter = el(
+    'span',
+    { class: 'char-count' },
+    `${evaluationValue.length}/${EVALUATION_MAX_LENGTH}`,
+  );
+  evaluationInput.addEventListener('input', () => {
+    evaluationCounter.textContent = `${evaluationInput.value.length}/${EVALUATION_MAX_LENGTH}`;
+  });
+  const evaluationError = el('p', {
+    class: 'field-error tracker-form-error',
+    id: evaluationErrorId,
+    role: 'alert',
+    hidden: true,
+  });
+  const evaluationForm = el('form', {
+    class: 'tracker-form',
+    'data-tracker-form': 'evaluation',
+    novalidate: '',
+  });
+  evaluationForm.append(
+    el('h4', { class: 'tracker-subtitle' }, 'Evaluasi konten'),
+    el(
+      'div',
+      { class: 'field tracker-field tracker-field-wide' },
+      el(
+        'div',
+        { class: 'label-row' },
+        el('label', { for: evaluationId }, 'Catatan evaluasi'),
+        evaluationCounter,
+      ),
+      evaluationInput,
+      evaluationError,
+    ),
+    el(
+      'div',
+      { class: 'tracker-form-actions' },
+      el('button', { type: 'submit', class: 'btn btn-small btn-ink' }, 'Simpan Evaluasi'),
+    ),
+  );
+  evaluationForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    evaluationError.hidden = true;
+    evaluationError.textContent = '';
+    evaluationInput.removeAttribute('aria-invalid');
+
+    const value = evaluationInput.value.trim();
+    if (value.length > EVALUATION_MAX_LENGTH) {
+      showTrackerError(
+        evaluationError,
+        `Catatan evaluasi maksimal ${EVALUATION_MAX_LENGTH} karakter.`,
+        [evaluationInput],
+      );
+      evaluationInput.focus();
+      return;
+    }
+
+    if (saveEvaluation(item.id, value)) {
+      refreshDetailTracker(item.id, '[data-tracker-form="evaluation"] textarea');
+    }
+  });
+  section.append(evaluationForm);
+
+  // --- Form monetisasi
+  const revenueId = `tracker-revenue-${safeId}`;
+  const revenueNoteId = `tracker-revenue-note-${safeId}`;
+  const moneyErrorId = `tracker-money-error-${safeId}`;
+  const revenueInput = el('input', {
+    type: 'number',
+    id: revenueId,
+    name: 'revenue',
+    min: '0',
+    step: '1',
+    inputmode: 'numeric',
+    placeholder: '0',
+    'aria-describedby': moneyErrorId,
+  });
+  revenueInput.value = String(summary.revenue);
+  const revenueNoteInput = el('input', {
+    type: 'text',
+    id: revenueNoteId,
+    name: 'revenueNote',
+    maxlength: String(REVENUE_NOTE_MAX_LENGTH),
+    placeholder: 'Mis. monetisasi YouTube, sponsor, affiliate...',
+    autocomplete: 'off',
+    'aria-describedby': moneyErrorId,
+  });
+  revenueNoteInput.value = typeof item.revenueNote === 'string' ? item.revenueNote : '';
+  const moneyError = el('p', {
+    class: 'field-error tracker-form-error',
+    id: moneyErrorId,
+    role: 'alert',
+    hidden: true,
+  });
+  const moneyForm = el('form', {
+    class: 'tracker-form tracker-money-form',
+    'data-tracker-form': 'monetization',
+    novalidate: '',
+  });
+  moneyForm.append(
+    el('h4', { class: 'tracker-subtitle' }, 'Monetisasi manual'),
+    el(
+      'div',
+      { class: 'tracker-form-grid tracker-form-grid-money' },
+      fieldWrap('Pendapatan (Rp)', revenueInput, revenueId),
+      fieldWrap(
+        'Catatan pendapatan',
+        revenueNoteInput,
+        revenueNoteId,
+        'tracker-field-wide',
+      ),
+    ),
+    moneyError,
+    el(
+      'div',
+      { class: 'tracker-form-actions' },
+      el('button', { type: 'submit', class: 'btn btn-small btn-ink' }, 'Simpan Monetisasi'),
+    ),
+  );
+  moneyForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    moneyError.hidden = true;
+    moneyError.textContent = '';
+    revenueInput.removeAttribute('aria-invalid');
+    revenueNoteInput.removeAttribute('aria-invalid');
+
+    const rawRevenue = revenueInput.value.trim();
+    const revenue = rawRevenue === '' ? 0 : parseWholeNumberInput(rawRevenue);
+    if (!Number.isInteger(revenue) || revenue < 0 || revenue > MAX_REVENUE) {
+      showTrackerError(
+        moneyError,
+        `Pendapatan harus bilangan bulat 0 sampai ${formatRupiah(MAX_REVENUE)}.`,
+        [revenueInput],
+      );
+      revenueInput.focus();
+      return;
+    }
+
+    const revenueNote = revenueNoteInput.value.trim();
+    if (revenueNote.length > REVENUE_NOTE_MAX_LENGTH) {
+      showTrackerError(
+        moneyError,
+        `Catatan pendapatan maksimal ${REVENUE_NOTE_MAX_LENGTH} karakter.`,
+        [revenueNoteInput],
+      );
+      revenueNoteInput.focus();
+      return;
+    }
+
+    if (saveMonetization(item.id, revenue, revenueNote)) {
+      refreshDetailTracker(item.id, '[data-tracker-form="monetization"] input[name="revenue"]');
+    }
+  });
+  section.append(moneyForm);
+
+  return section;
 }
 
 function renderDetailBody(item) {
@@ -1955,6 +2838,8 @@ function renderDetailBody(item) {
     ),
   );
 
+  nodes.push(buildTrackerSection(item));
+
   els.detailBody.replaceChildren(...nodes);
   els.detailBody.scrollTop = 0;
 }
@@ -2093,6 +2978,206 @@ function restoreItem(itemId) {
   return commitItems(nextItems, {
     successMessage: `“${shorten(item.title, 42)}” dikembalikan ke Studio.`,
   });
+}
+
+/* ------------------------------------------------- tracker & evaluasi (v0.4) */
+
+function addMetricSnapshot(itemId, snapshot) {
+  const item = state.items.find((entry) => entry.id === itemId);
+  if (!item) {
+    showToast('Konten tidak ditemukan.', 'error');
+    renderAll();
+    return false;
+  }
+
+  const current = Array.isArray(item.metricSnapshots) ? item.metricSnapshots : [];
+  const nextItems = state.items.map((entry) =>
+    entry.id === itemId
+      ? {
+          ...entry,
+          metricSnapshots: [...current.map((existing) => ({ ...existing })), { ...snapshot }],
+        }
+      : entry,
+  );
+
+  return commitItems(nextItems, {
+    successMessage: `Snapshot metrik ${formatShortDate(snapshot.date)} dicatat.`,
+  });
+}
+
+function deleteMetricSnapshot(itemId, snapshotId) {
+  const item = state.items.find((entry) => entry.id === itemId);
+  if (!item) {
+    showToast('Konten tidak ditemukan.', 'error');
+    renderAll();
+    return false;
+  }
+
+  const current = Array.isArray(item.metricSnapshots) ? item.metricSnapshots : [];
+  const target = current.find((entry) => entry.id === snapshotId);
+  if (!target) {
+    showToast('Snapshot metrik sudah tidak ada.', 'error');
+    return false;
+  }
+
+  const nextItems = state.items.map((entry) =>
+    entry.id === itemId
+      ? { ...entry, metricSnapshots: current.filter((existing) => existing.id !== snapshotId) }
+      : entry,
+  );
+
+  return commitItems(nextItems, {
+    successMessage: `Snapshot metrik ${formatShortDate(target.date)} dihapus.`,
+  });
+}
+
+function saveEvaluation(itemId, rawValue) {
+  const item = state.items.find((entry) => entry.id === itemId);
+  if (!item) {
+    showToast('Konten tidak ditemukan.', 'error');
+    renderAll();
+    return false;
+  }
+
+  const evaluation = String(rawValue ?? '').trim();
+  if (evaluation.length > EVALUATION_MAX_LENGTH) {
+    showToast(`Catatan evaluasi maksimal ${EVALUATION_MAX_LENGTH} karakter.`, 'error');
+    return false;
+  }
+
+  const nextItems = state.items.map((entry) =>
+    entry.id === itemId ? { ...entry, evaluation } : entry,
+  );
+
+  return commitItems(nextItems, {
+    successMessage:
+      evaluation === '' ? 'Catatan evaluasi dikosongkan.' : 'Catatan evaluasi disimpan.',
+  });
+}
+
+function saveMonetization(itemId, revenue, revenueNote) {
+  const item = state.items.find((entry) => entry.id === itemId);
+  if (!item) {
+    showToast('Konten tidak ditemukan.', 'error');
+    renderAll();
+    return false;
+  }
+
+  const nextItems = state.items.map((entry) =>
+    entry.id === itemId ? { ...entry, revenue, revenueNote } : entry,
+  );
+
+  return commitItems(nextItems, { successMessage: 'Data monetisasi disimpan.' });
+}
+
+/**
+ * Segarkan isi dialog Detail yang sedang terbuka setelah data tracker
+ * berubah, tanpa menutup dialog atau melompatkan posisi scroll.
+ */
+function refreshDetailTracker(itemId, focusSelector = null) {
+  if (state.detailId !== itemId || !els.detailDialog.open) {
+    return;
+  }
+
+  const updated = state.items.find((entry) => entry.id === itemId);
+  if (!updated) {
+    return;
+  }
+
+  const scrollTop = els.detailBody.scrollTop;
+  renderDetailBody(updated);
+  els.detailBody.scrollTop = scrollTop;
+
+  if (focusSelector) {
+    const target = els.detailBody.querySelector(focusSelector);
+    if (target) {
+      target.focus({ preventScroll: true });
+    }
+  }
+}
+
+/* ------------------------------------------------- ekspor & impor (v0.4) */
+
+function buildBackupFilename(now = new Date()) {
+  return `content-creator-manager-backup-${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}.json`;
+}
+
+function exportJsonBackup() {
+  try {
+    const payload = buildExportPayload(state.items);
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = el('a', { href: url, download: buildBackupFilename() });
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Cadangan JSON diunduh (${payload.items.length} konten).`, 'success');
+  } catch {
+    showToast('Gagal membuat cadangan JSON. Coba lagi.', 'error');
+  }
+}
+
+async function handleImportFile(event) {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  input.value = '';
+
+  if (!file) {
+    return;
+  }
+
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    showToast('File cadangan tidak bisa dibaca. Coba pilih ulang.', 'error', 6000);
+    return;
+  }
+
+  const result = parseImportPayload(text);
+  if (!result.ok) {
+    showToast(result.error, 'error', 6500);
+    return;
+  }
+
+  state.pendingImport = { items: result.items, migrated: result.migrated };
+  els.importSummary.textContent =
+    `${result.items.length} konten dari “${file.name}” akan menggantikan ${state.items.length} konten saat ini.` +
+    (result.migrated ? ' Cadangan versi lama akan dimigrasikan ke format v0.4.' : '');
+  showDialog(els.importDialog, els.btnImportJson);
+
+  const cancelButton = els.importDialog.querySelector('.modal-actions [data-close-dialog]');
+  if (cancelButton) {
+    cancelButton.focus();
+  }
+}
+
+function handleConfirmImport() {
+  const pending = state.pendingImport;
+  state.pendingImport = null;
+  closeDialog(els.importDialog);
+
+  if (!pending) {
+    return;
+  }
+
+  state.expanded.clear();
+  state.detailId = null;
+  state.editingId = null;
+  state.deletingId = null;
+
+  const message = pending.migrated
+    ? `Cadangan versi lama dimigrasikan ke format v0.4: ${pending.items.length} konten dimuat.`
+    : `Cadangan berhasil diimpor: ${pending.items.length} konten dimuat.`;
+  commitItems(pending.items, { successMessage: message });
+
+  const reportTab = els.workspaceTabs.find((tab) => tab.dataset.page === 'laporan');
+  if (reportTab) {
+    reportTab.focus({ preventScroll: true });
+  }
 }
 
 /* ------------------------------------------------------------ item logic */
@@ -2248,7 +3333,9 @@ function handleContentClick(event) {
   const trigger = event.target.closest('[data-action]');
   if (
     !trigger ||
-    (!els.contentArea.contains(trigger) && !els.archiveContent.contains(trigger))
+    (!els.contentArea.contains(trigger) &&
+      !els.archiveContent.contains(trigger) &&
+      !els.reportContent.contains(trigger))
   ) {
     return;
   }
@@ -2262,6 +3349,7 @@ function handleContentClick(event) {
       break;
 
     case 'empty-add':
+    case 'report-add':
       openFormDialog(null, 'idea', trigger);
       break;
 
@@ -2376,8 +3464,14 @@ function bindEvents() {
 
   els.contentArea.addEventListener('click', handleContentClick);
   els.archiveContent.addEventListener('click', handleContentClick);
+  els.reportContent.addEventListener('click', handleContentClick);
   els.contentArea.addEventListener('change', handleContentChange);
   els.contentArea.addEventListener('submit', handleContentSubmit);
+
+  els.btnExportJson.addEventListener('click', exportJsonBackup);
+  els.btnImportJson.addEventListener('click', () => els.importFile.click());
+  els.importFile.addEventListener('change', handleImportFile);
+  els.confirmImportBtn.addEventListener('click', handleConfirmImport);
 
   for (const tab of els.workspaceTabs) {
     tab.addEventListener('click', () => {
@@ -2526,13 +3620,19 @@ function bindEvents() {
     }
   });
 
-  for (const dialog of [els.contentDialog, els.detailDialog, els.confirmDialog]) {
+  for (const dialog of [els.contentDialog, els.detailDialog, els.confirmDialog, els.importDialog]) {
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) {
         closeDialog(dialog);
       }
     });
   }
+
+  els.importDialog.addEventListener('close', () => {
+    state.pendingImport = null;
+    syncBodyModalState();
+    restoreDialogFocus(els.importDialog);
+  });
 
   els.contentDialog.addEventListener('close', () => {
     state.editingId = null;
@@ -2581,7 +3681,7 @@ function init() {
     );
   } else if (loaded.source === 'migrated') {
     showToast(
-      'Data lokal diperbarui ke format v0.3. Semua konten tetap aman.',
+      'Data lokal diperbarui ke format v0.4. Semua konten tetap aman.',
       'info',
       5600,
     );

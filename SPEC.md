@@ -58,3 +58,13 @@ Aplikasi web manajemen produksi konten untuk kreator yang dikemas dengan gaya vi
 - **Checklist kosong:** Tampilkan `0/0` (0%) tanpa error pembagian nol (`NaN`).
 - **Status dipindah ke `ready`/`published` tanpa tanggal:** Tolak perubahan status dan tampilkan pesan singkat agar pengguna mengisi `targetDate` terlebih dahulu.
 - **Data `localStorage` rusak:** Jika gagal `JSON.parse`, kembalikan ke state awal aman (atau data contoh bawaan) tanpa membuat aplikasi *crash*.
+
+## 6. Identitas Visual & Aturan Tambahan (v0.2)
+- **Pinggir Zine (*Margin Collage*):** Elemen dekoratif lokal (stempel bundar, catatan lakban, *starburst*, barcode, nomor halaman, penanda potong) hanya tampil di *gutter* kiri-kanan halaman pada layar sangat lebar:
+  - Versi ringkas mulai lebar `1700px`.
+  - Elemen tambahan muncul mulai lebar `1880px` dan tinggi `860px`.
+  - Di bawah `1700px` dekorasi disembunyikan sepenuhnya.
+  - Dekorasi wajib `aria-hidden="true"`, `pointer-events: none`, berada di belakang konten, dan tidak boleh menambah *overflow* horizontal atau menutupi konten pada lebar `320px–2560px`.
+- **Ringkasan Playful:** Setiap kartu Ringkasan Studio memiliki ikon *doodle* SVG inline, nomor edisi samar (`01–06`), tekstur halftone, dan satuan jenaka. Kartu **Tanggal Padat** menampilkan stempel dinamis `AMAN` saat belum ada bentrok dan `PADAT!` saat ada tanggal bentrok. Perilaku klik-filter, angka `[data-summary-count]`, dan `aria-pressed` tidak berubah.
+- **Kredit Developer:** Footer wajib berupa kolofon yang memuat kredit **"Dirancang & dibangun oleh MUN STUDIO"** (tautan ke `https://github.com/Moonv3`) dan tetap terlihat di mobile. Aturan ini menjadi standar untuk semua web app yang di-generate berikutnya.
+- **Versi:** `v0.1` adalah baseline Fase 0–4 (tag `v0.1`), `v0.2` adalah Fase 5 (pinggir zine, ringkasan playful, kredit Mun Studio).

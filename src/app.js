@@ -323,6 +323,14 @@ function renderSummary() {
     if (countNode) {
       countNode.textContent = String(summary.clashDateCount);
     }
+
+    // Stempel hidup: "AMAN" saat belum ada tanggal bentrok, "PADAT!" saat ada.
+    const stampNode = clashCard.querySelector('[data-clash-stamp]');
+    if (stampNode) {
+      const hasClash = summary.clashDateCount > 0;
+      stampNode.textContent = hasClash ? 'PADAT!' : 'AMAN';
+      stampNode.classList.toggle('is-hot', hasClash);
+    }
   }
 }
 

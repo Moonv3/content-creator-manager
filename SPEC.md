@@ -1,0 +1,60 @@
+# SPEC.md — Content Creator Manager (Neo-Brutalism + Zine Studio)
+
+## 1. Tujuan & Gambaran Umum
+Aplikasi web manajemen produksi konten untuk kreator yang dikemas dengan gaya visual ***Neo-Brutalism* + *Zine Studio*** — tegas, ekspresif, dan cepat dipindai.
+- Mengelola alur produksi konten dari ide mentah hingga tayang (`Idea` → `Scripting` → `Production` → `Ready` → `Published`).
+- Menyimpan catatan *hook* pembuka, target audiens, platform, dan *checklist* produksi di tiap kartu konten.
+- Memantau jadwal tayang harian/mingguan dan mendeteksi potensi penumpukan jadwal (*schedule clash*) di tanggal yang sama.
+- Berjalan 100% lokal di browser tanpa *backend*.
+
+## 2. Arah Visual (*Neo-Brutalism* + *Zine Studio*)
+- **Palet Warna:**
+  - Latar utama: *warm off-white* (`#FAF7F0`)
+  - Tinta / *border* / bayangan: hitam pekat (`#141414`)
+  - Aksen status:
+    - `idea`: *soft lavender/lilac* (`#E0D4FC`)
+    - `scripting`: *electric yellow* (`#FFE156`)
+    - `production`: *sky blue* (`#7BDFF2`)
+    - `ready`: *peach/orange* (`#FFB703`)
+    - `published`: *mint green* (`#80ED99`)
+    - Peringatan *deadline* / jadwal padat: *coral pink* (`#FF6B6B`)
+- **Elemen Khas:** *Border* tegas (`2px–3px solid #141414`), *hard drop shadow* (`4px 4px 0 #141414`), *badge* platform/status berbentuk tag kotak atau miring sangat ringan, tanpa *blur shadow*.
+- **Tipografi:** *Sans-serif* tebal (*bold/grotesque*) untuk judul aplikasi dan kartu konten, dipadukan *monospace* untuk tanggal tayang, label status, dan nama platform.
+
+## 3. Model Data
+### 3.1 Item Konten (`ContentItem`)
+- `id`: string unik
+- `title`: string judul konten (wajib, tidak kosong setelah di-*trim*)
+- `platform`: `"YouTube" | "TikTok" | "Instagram" | "Blog" | "Podcast" | "Lainnya"`
+- `format`: `"Video Pendek" | "Long-form" | "Carousel" | "Artikel" | "Thread" | "Live"`
+- `status`: `"idea" | "scripting" | "production" | "ready" | "published"`
+- `targetDate`: string tanggal target tayang format `YYYY-MM-DD` (opsional saat status `idea`, wajib saat `ready` atau `published`)
+- `hook`: string ide kalimat pembuka / *hook* (opsional, maks. 200 karakter)
+- `audience`: string target penonton singkat (opsional)
+- `checklist`: array objek `{ id, label, isDone }` (langkah produksi seperti riset, skrip, rekam, edit, *thumbnail*, *caption*)
+- `notes`: string catatan produksi singkat (opsional)
+- `createdAt`: string ISO timestamp
+
+## 4. Aturan Bisnis & Logika Inti
+1. **Validasi Input:**
+   - `title` wajib diisi setelah di-*trim*.
+   - `platform`, `format`, dan `status` harus termasuk dalam daftar nilai yang valid.
+   - Jika `targetDate` diisi, harus berupa tanggal valid berformat `YYYY-MM-DD`.
+   - Saat status diubah ke `ready` atau `published`, `targetDate` wajib ada.
+2. **Progres Checklist Produksi:**
+   - `doneCount = jumlah checklist dengan isDone === true`
+   - `progressPercent = totalChecklist === 0 ? 0 : Math.round((doneCount / totalChecklist) * 100)`
+3. **Deteksi Jadwal Padat / Bentrok (*Schedule Clash*):**
+   - Hitung jumlah konten berstatus aktif (`scripting`, `production`, `ready`) yang memiliki `targetDate` sama.
+   - Jika ada **2 atau lebih** konten aktif pada tanggal yang sama, tandai tanggal tersebut dan kartu terkait dengan *badge* `"PADAT!"` atau `"CLASH!"` beserta jumlah konten di hari itu.
+4. **Filter & Pencarian:**
+   - Filter berdasarkan `status`, `platform`, `format`, maupun hanya yang memiliki *clash* jadwal.
+   - Pencarian kata kunci pada `title`, `hook`, atau `notes`.
+5. **Pengurutan:**
+   - Item dengan `targetDate` diurutkan kronologis; item tanpa tanggal (`idea` belum terjadwal) ditempatkan di bagian akhir atau terpisah.
+
+## 5. Penanganan *Edge Case*
+- **Belum ada konten:** Tampilkan *empty state* bergaya *zine studio* dengan tombol tambah konten pertama.
+- **Checklist kosong:** Tampilkan `0/0` (0%) tanpa error pembagian nol (`NaN`).
+- **Status dipindah ke `ready`/`published` tanpa tanggal:** Tolak perubahan status dan tampilkan pesan singkat agar pengguna mengisi `targetDate` terlebih dahulu.
+- **Data `localStorage` rusak:** Jika gagal `JSON.parse`, kembalikan ke state awal aman (atau data contoh bawaan) tanpa membuat aplikasi *crash*.

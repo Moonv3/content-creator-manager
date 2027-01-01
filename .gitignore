@@ -5,4 +5,8 @@ dist/
 .env*.local
 .vercel/
 .supabase/
+supabase/.temp/
 *.log
+
+.vercel
+.env*

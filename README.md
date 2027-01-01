@@ -2,7 +2,14 @@
 
 Aplikasi manajemen produksi konten bergaya **Neo-Brutalism + Zine Studio** — kini **cloud (v1.0)**: frontend Vite di **Vercel**, data & login di **Supabase** (Postgres + RLS + Auth magic link), serta sinkronisasi metrik otomatis dari **YouTube, Instagram, dan TikTok** lewat Edge Functions + Cron harian. Catat ide mentah, pecah jadi checklist, atur jadwal tayang, biarkan bentrok jadwal ketahuan lebih awal, lalu pantau performa tiap konten.
 
-**Versi stabil terbaru di GitHub: `v0.5`** · Kode `v1.0` sudah lengkap dan terverifikasi lokal; rilis `v1.0.0` menunggu deploy Supabase/Vercel + kredensial OAuth (lihat [Deploy v1.0](#deploy-v10-supabase--vercel)).
+**Deployed (v1.0):** <https://content-creator-manager.vercel.app> · **Versi rilis stabil di GitHub: `v0.5`** — rilis `v1.0.0` menunggu verifikasi login magic link lewat email nyata + kredensial OAuth YouTube/Instagram/TikTok.
+
+## Status Deploy Saat Ini
+
+- **Frontend:** Vercel project `moonv/content-creator-manager` → <https://content-creator-manager.vercel.app> (env `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` = publishable key untuk Production & Preview).
+- **Backend:** Supabase project `content-creator-manager` (ref `lmhfcvegjymevwqsrorq`, region `ap-southeast-1`): migrasi `20261231000000_v1_cloud_init.sql` sudah diterapkan; Edge Functions `oauth-start`, `oauth-callback`, `sync-metrics` ter-deploy; secrets `APP_URL`, `CRON_SECRET`, `TOKEN_ENCRYPTION_KEY` terpasang (secret OAuth platform belum); Cron `ccm-sync-metrics-daily` aktif `0 20 * * *` (03:00 WIB) via `pg_cron` + `pg_net` dengan Vault; Auth Site URL & Redirect URLs sudah diarahkan ke domain Vercel + localhost.
+- **Terverifikasi live:** 24/24 cek API (RLS, constraint, trigger preferensi, RPC, OAuth 503, sync tanpa koneksi, cascade) dan 15/15 cek browser terhadap Postgres/Vercel nyata (login sesi, empty state, CRUD + `postUrl` + snapshot manual, panel sync, preferensi cloud, reload, logout, nol error console).
+- **Belum:** pengiriman magic link ke email nyata (butuh uji inbox + disarankan Custom SMTP), dan kredensial OAuth Google Cloud / Meta / TikTok untuk uji sinkronisasi metrik nyata.
 
 ## Fitur
 
@@ -29,6 +36,8 @@ npm install
 Copy-Item .env.example .env.local   # lalu isi VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY
 npm run dev                          # http://localhost:3000
 ```
+
+> Proyek Supabase baru memakai **publishable key** (`sb_publishable_…`) untuk `VITE_SUPABASE_ANON_KEY`; legacy anon JWT tetap bisa dipakai di proyek lama. Jangan pernah memakai secret/service role key di frontend.
 
 Tanpa env Supabase yang valid, aplikasi menampilkan gate login dengan pesan konfigurasi (tidak ada data yang bocor, tidak ada mode lokal diam-diam). Build produksi:
 
@@ -146,7 +155,7 @@ Setelah domain Vercel didapat, perbarui `APP_URL` (secret Supabase), Site URL/Re
 - **`v0.3`** — Fase 6: Ruang Napas & Arsip — tampilan Fokus default, Papan ringkas, halaman Arsip dengan sesi bulanan, saran arsip 30 hari, tombol kembali ke atas, skema data v2 + migrasi.
 - **`v0.4`** — Fase 7–8: Mode Tampilan Explorer (Fokus, Galeri, Tabel, Papan + mode Arsip) dan Tracker & Evaluasi (snapshot metrik manual, catatan evaluasi, monetisasi manual, Laporan, ekspor/impor JSON, skema data v3 + migrasi v1/v2 → v3).
 - **`v0.5`** — Fase 9: Zine Hidup — SFX sintetis Web Audio & micro-interaction opt-in, kontrol toggle `aria-pressed` di dekat navigasi, preferensi `{ view, sfx, motion }` dengan default mati, penghormatan `prefers-reduced-motion`, fallback senyap tanpa Web Audio, dan penguatan penanganan event `close` dialog.
-- **`v1.0.0` (dalam persiapan rilis)** — Fase 10–14: migrasi ke Supabase + Vercel, login magic link, skema data v4 (`postUrl`, `source`, `fetchedAt`), RLS + RPC aman, Edge Functions OAuth & sinkronisasi metrik YouTube/Instagram/TikTok, Cron harian 03:00 WIB, panel Koneksi & Sinkronisasi, impor data lokal lama, cadangan JSON v4.
+- **`v1.0.0` (sudah ter-deploy, dalam persiapan rilis)** — Fase 10–14: migrasi ke Supabase + Vercel, login magic link, skema data v4 (`postUrl`, `source`, `fetchedAt`), RLS + RPC aman, Edge Functions OAuth & sinkronisasi metrik YouTube/Instagram/TikTok, Cron harian 03:00 WIB, panel Koneksi & Sinkronisasi, impor data lokal lama, cadangan JSON v4. Live di <https://content-creator-manager.vercel.app>.
 
 ## Kredit
 
